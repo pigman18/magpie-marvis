@@ -1,8 +1,11 @@
-# 腾讯 Marvis · magpie 供应商插件（4100404 修复版）
+# 腾讯 Marvis · magpie 供应商插件（多账号 · single 协议修复版）
 
-> **本仓库是 0.2.58 修复分支**：基于 [MYCF711/magpie-marvis](https://github.com/MYCF711/magpie-marvis) 0.2.57 的源码修改。
-> 修复内容见 [FIX-4100404.md](./FIX-4100404.md)：uskey 改为按请求上下文用 Beacon SDK 现算，
-> 不再使用随机 uskey。原仓库已暂停维护，此分支只保留本地修复。
+> **本仓库是 [pigman18/magpie-marvis](https://github.com/pigman18/magpie-marvis)**：
+> 从 [zuanyhuan-sudo/magpie-marvis-fix](https://github.com/zuanyhuan-sudo/magpie-marvis-fix) 0.2.58 派生，
+> 并把 [pigman18/magpie-marvis-single](https://github.com/pigman18/magpie-marvis-single) 的实测可用请求形状
+> （`scene=chat`、`MarvisExt` 8 段含 `originOpenID`、Beacon 按 busInfo 现签 uskey、真实设备 guid）
+> 移植回多账号版。原仓库 [MYCF711/magpie-marvis](https://github.com/MYCF711/magpie-marvis) 已暂停维护。
+> 修复说明见 [FIX-4100404.md](./FIX-4100404.md)。
 
 > 非官方插件。Marvis 是腾讯的产品，本插件只是把它自己的模型网关接到 magpie 上，
 > 与腾讯无关。边界见下方「已知边界」。
@@ -16,7 +19,7 @@ OpenCode —— 不用 API key，用你的 **QQ 或微信** 登录。
 
 | | |
 |---|---|
-| **模型** | DeepSeek V4.1 Flash（主路由 + 防降级路由，**两条都能识图**）、DeepSeek V4 Flash、Hy3、Claude Sonnet 4.6、Claude Opus 4.6、GPT-5.4、HY-Vision 2.0 instruct —— 共 8 个模型 |
+| **模型** | 18 个客户端槽位：DeepSeek V4.1 Flash / V4 Pro、Flash GA、Hy3、Hy4、Claude Sonnet/Opus 4.6、GPT-5.4、HY-Vision 2.0、Qwen 微调、官方/外部 Flash、auto 家族等（主用 8 个已验证对话槽位） |
 | **额度** | 一个号每天 1000 万**计费** token（缓存免费 + 输入输出五折，实际能跑 2000 万～5000 万+） |
 | **流式** | ✅ SSE 逐 token |
 | **思考** | ✅ `reasoning_content` 可见 |
@@ -70,50 +73,76 @@ Marvis 免费账号 **一个号每天 1000 万计费 token**（`total_tokens`）
 ## 装
 
 ```bash
-magpie plugin add zuanyhuan-sudo/magpie-marvis-fix
+magpie plugin add pigman18/magpie-marvis
 ```
 
-> 这是 **0.2.58 修复分支**：上游 `MYCF711/magpie-marvis` 已暂停维护（停在 0.2.57，
-> 含 4100404 缺陷）。装不上或想手动装，直接下载本仓库 ZIP 解压到
-> `plugins/node_modules/magpie-marvis/` 即可。
+> 这是 **0.2.59 single 协议修复分支**：上游 `MYCF711/magpie-marvis` 已暂停维护（停在 0.2.57，
+> 含 4100404 缺陷），`zuanyhuan-sudo/magpie-marvis-fix` 0.2.58 仍未对准 single 的请求形状。
+> 装不上或想手动装，直接下载本仓库 ZIP 解压到 `plugins/node_modules/magpie-marvis/` 即可。
 
 装完在 magpie 设置里 **供应商 → 添加 → 腾讯 Marvis**，选登录方式：
 
 - **QQ 登录** / **微信登录**：自动打开一个隔离浏览器窗口，授权完窗口自己关掉，不用复制任何东西
-- **从本机 Marvis 导入**：装了 Marvis 客户端并且登录过的话，一条命令读出来
+- **从本机 Marvis 导入**：装了 Marvis 客户端并正在运行、登录过的话，直接读进程内存
+- **从本机 Marvis 登录日志导入（无需运行客户端）**：客户端登录过一次即可，之后关掉也能导入
+  （single 的单账号导入路径，推荐用于 4100404 排查）
 - **QQ / 微信登录（粘贴回调地址）**：magpie 跑在**没有浏览器、没有显示**的地方（NAS 容器、Linux 服务器、
   Docker/WSL）时用这条——授权页在你自己的浏览器里打开，登录完把地址栏那条
   `…marvis_oauth?login_type=…&code=…&state=…` 整条粘贴回 magpie 的输入框即可
 
-## 设备指纹（2026-11-17 之后必须真实出票）
+**多账号与设备身份**：
 
-请求头 `Ual-Access-MarvisExt` 里的 **uskey** 不是随机串，而是 Beacon/Qimei SDK 按
-**本次请求上下文**算出的票据。2026-11-17 16:42 之后，腾讯 Marvis 会校验这一点；
-随机 uskey 第一次请求就会 `4100404 请求被风控拦截`。
+- 「从本机 Marvis 导入」「从登录日志导入」得到的账号使用**本机真实设备 guid**，
+  模型网关按 `login-type=6` 发请求 —— 与 single 完全一致，是 4100404 排查时最可靠的路径。
+- QQ / 微信 OAuth 账号保留**每账号独立 guid**（token 与换取时那个 guid 绑定）和
+  自己的 login-type（1/2）。这样多个号可以并存；如果某个号在新的风控下仍失败，
+  优先改用上面的本机导入路径。
 
-### 方式 A：native/ 官方 Beacon SDK（推荐）
+## 设备指纹（2026-12 single 实测形状）
 
-把本机 Marvis 客户端 `win32-native` 目录里的 4 个文件复制到插件根目录 `native/`：
+请求形状与 [magpie-marvis-single](https://github.com/pigman18/magpie-marvis-single) 一致：
+
+- `Marvis-Scene: chat`，`busInfo` 里的 `marvisScene=chat`
+- `Ual-Access-MarvisExt` 只有 **8 个键**（字母序、紧凑 JSON）：
+  `clientPlatformVersion` / `clientVersion` / `guid` / `nonce` / **`originOpenID`** /
+  `qimei36` / `reqScene` / `uskey`
+- `uskey` 由本机 Marvis 客户端的 Beacon SDK 按**本次请求的 busInfo** 现签
+  （`marvisAgentTag` / `marvisConversationID` / `marvisResponseID` / `marvisScene` /
+  `model` / `nonce` / `originOpenID`）
+- 随机 uskey / 11 段旧 MarvisExt / `scene=agent_chat` 都会被上游 `4100404` 拦下
+
+### 方式 A：本机 Marvis 客户端的 Beacon SDK（推荐，默认自动找）
+
+插件按以下顺序找 `win32-native` 目录：
+
+1. 环境变量 `MARVIS_NATIVE_DIR`
+2. 插件根目录 `native/`
+3. 本机 Marvis 安装目录（常见路径，取版本最高的 `Application\<版本>\win32-native`）
+
+该目录必须同时有 4 个文件：
 
 ```text
-native/
-├── beacon_napi.node
-├── qimei.dll
-├── beacon_sdk.dll
-└── beacon_wrapper.dll
+beacon_napi.node
+qimei.dll
+beacon_sdk.dll
+beacon_wrapper.dll
 ```
 
-也可以直接在 Windows 上运行（会搜索常见安装目录并复制）：
+自定义安装 / 装在别的盘时，设：
+
+```powershell
+$env:MARVIS_NATIVE_DIR = "E:\Program Files\Tencent\Marvis\Application\1.60.3700.78\win32-native"
+```
+
+也可以运行（会搜索常见安装目录并复制到插件 `native/`）：
 
 ```bat
 node tools\extract-native.mjs
 ```
 
-可选：把真实 qimei36 写进 `native/qimei36.txt`，或设置环境变量 `MARVIS_QIMEI36`；
-插件也会自动扫描 `%APPDATA%\Tencent\Marvis` / `%LOCALAPPDATA%\Tencent\Marvis` 里的客户端数据。
-插件会按 `bus_info`（`marvisAgentTag` / `marvisConversationID` / `marvisResponseID` /
-`marvisScene` / `model` / `nonce` / `originOpenID`）调用 `beacon_napi.node` 的
-`getUskey("marvis", busInfo)` 现算票据。
+`qimei36` 按 `MARVIS_QIMEI36` → `native/qimei36.txt` → 客户端数据目录
+（`%APPDATA%\Tencent\Marvis` / `%LOCALAPPDATA%\Tencent\Marvis` / `%TEMP%\Tencent\Marvis`）
+→ Beacon `getQimei()` 的顺序读取。`clientVersion` 同样从客户端日志读，取不到才用默认值。
 
 ### 方式 B：外部出票服务（Docker / 容器）
 
@@ -135,21 +164,21 @@ Node 出票服务（需要 `native/` 的 4 个文件）。
 
 ### 开发兜底
 
-`MARVIS_ALLOW_RANDOM_USKEY=1`（默认）时，没有 native 或外部服务会退回随机 uskey，
-日志会打印警告。这个模式只用于开发；正式使用会被上游 `4100404` 拦截。
-想强制检查是否真的在出票，设 `MARVIS_ALLOW_RANDOM_USKEY=0`。
+**默认不随机出票**：没有 native / 外部服务时会直接报错（loader 返回 503
+`header_unavailable`），避免看起来「请求发出去了」实际必被 4100404。
+
+只有显式设置 `MARVIS_ALLOW_RANDOM_USKEY=1` 才会退回随机 uskey，仅用于开发。
 
 ### 相关环境变量
 
 | 变量 | 默认 | 作用 |
 |---|---|---|
-| `MARVIS_NATIVE_DIR` | 插件根目录/native | Beacon SDK 目录 |
-| `MARVIS_QIMEI36` | 空 | 真实 qimei36（36/40 位，以实际客户端为准） |
+| `MARVIS_NATIVE_DIR` | 自动扫描 | Beacon SDK 目录（`win32-native` 本体） |
+| `MARVIS_QIMEI36` | 自动读取 | 真实 qimei36（36/40 位，以实际客户端为准） |
 | `MARVIS_USKEY_URL` | 空 | 外部出票服务地址；也可写在 `native/uskey-url.txt` |
-| `MARVIS_APP_VERSION` | `1.60.3400.35` | Beacon `init` 的 appver |
-| `MARVIS_CLIENT_VERSION` | `1.60.3400.795` | MarvisExt.clientVersion |
-| `MARVIS_OS_VERSION` | `Windows-10-10.0.26100` | MarvisExt.osVersion |
-| `MARVIS_LOGIN_TYPE` | `6` | 模型网关的 Ual-Access-Login-Type |
+| `MARVIS_CLIENT_VERSION` | 读客户端日志 | MarvisExt / Beacon init 用的客户端版本 |
+| `MARVIS_LOGIN_TYPE` | `6` | 模型网关的 Ual-Access-Login-Type（账号 metadata 优先） |
+| `MARVIS_ALLOW_RANDOM_USKEY` | 关 | 设为 `1` 才允许随机 uskey（开发用） |
 
 ## uskey 每次请求现算
 

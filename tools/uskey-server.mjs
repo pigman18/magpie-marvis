@@ -13,7 +13,7 @@
 // 这个服务不保存凭据；common 只在本次请求里传给 Beacon SDK。
 
 import http from "node:http"
-import { uskeyOf, fingerprintStatus } from "../src/marvis/fingerprint.mjs"
+import { getUskey, clientVersion, fingerprintStatus } from "../src/marvis/fingerprint.mjs"
 
 process.env.MARVIS_ALLOW_RANDOM_USKEY = "0"
 process.env.MARVIS_USKEY_URL = ""
@@ -63,14 +63,10 @@ const server = http.createServer(async (req, res) => {
     const raw = await readBody(req)
     const body = JSON.parse(raw || "{}")
     const common = body.common || {}
-    const acct = {
+    const uskey = await getUskey(String(body.businfo || ""), clientVersion(), {
       guid: String(common.guid || ""),
-      openid: String(common.login_openid || ""),
-      loginType: String(common.login_type || "6"),
-    }
-    const uskey = await uskeyOf(acct, {
-      busInfo: String(body.businfo || ""),
-      loginType: String(common.login_type || "6"),
+      login_openid: String(common.login_openid || ""),
+      login_type: String(common.login_type || "6"),
     })
     return send(res, 200, { uskey })
   } catch (err) {

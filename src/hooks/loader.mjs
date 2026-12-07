@@ -350,9 +350,8 @@ function credsOf(auth) {
 
 export function loaderHook(input, options = {}) {
   return async (getAuth) => {
-    const auth = await getAuth()
-    const creds = credsOf(auth)
-    if (!creds.accessToken || !creds.openid) {
+    const initial = credsOf(await getAuth())
+    if (!initial.accessToken || !initial.openid) {
       return {}
     }
 
@@ -371,6 +370,20 @@ export function loaderHook(input, options = {}) {
           return fetch(target, init)
         }
 
+        // ⚠ 每个请求都重新取账号（single 的 loader 语义）：token 可能在两次请求之间续期，
+        //   闭包里缓存 creds 会把旧 token 一直用在后续请求上。
+        let creds
+        try {
+          creds = credsOf(await getAuth())
+        } catch {
+          creds = { openid: "", accessToken: "", guid: "", loginType: "" }
+        }
+        if (!creds.openid || !creds.accessToken || !creds.guid) {
+          return errorResponse(401, "sign_in_expired", "没有可用的 Marvis 登录态，请重新登录一次。", {
+            "X-Magpie-Sign-In": "expired",
+          })
+        }
+
         /**
          * 发一次上游请求。**每次都重新签 uskey** —— 它是一次性的：
          * 403 兜底重试若复用上一次的 uskey，会直接撞风控（`risk_blocked`），
@@ -379,7 +392,7 @@ export function loaderHook(input, options = {}) {
         const callUpstream = async (payload) => {
           let headers
           try {
-            // 上游 2026-11-17 之后要求 uskey 与本次请求上下文（conv/resp/scene/model/nonce/openid）绑定。
+            // uskey 必须与本次请求上下文（conv/resp/scene/model/nonce/openid）绑定。
             // 每次真正发请求都重新生成一套 identity；403 兜底重试也会走这里，所以不会复用旧票。
             let payloadModel = DEFAULT_MODEL
             try {
@@ -395,9 +408,10 @@ export function loaderHook(input, options = {}) {
               /* 不是 JSON 就用默认槽位，交给上游判 */
             }
             headers = await llmHeaders(creds, {
+              // 槽位名写进 busInfo.model；请求体里的 model 与此一致
               model: payloadModel,
-              scene: process.env.MARVIS_SCENE || "agent_chat",
-              agentTag: process.env.MARVIS_AGENT_TAG || "main",
+              // 账号自己的登录类型（客户端登录态是 6；QQ/微信 OAuth 是 1/2）
+              loginType: creds.loginType || "6",
             })
           } catch (err) {
             throw new HeaderUnavailable(err?.message ?? String(err))
@@ -563,10 +577,11 @@ export function loaderHook(input, options = {}) {
           return errorResponse(
             503,
             "risk_blocked",
-            "上游风控拦截：这不是简单的设备指纹 / 出口问题 —— Marvis 的 /v1/chat/completions 现在会校验 Ual-Access-MarvisExt.uskey "
+            "上游风控拦截：Marvis 的 /v1/chat/completions 会校验 Ual-Access-MarvisExt.uskey "
               + "是否按本次请求上下文（conv / resp / scene / model / nonce / openid）用 Beacon SDK 现算。"
-              + "插件已按 bus_info 出票；如果仍连续出现，先检查 native/ 的 4 个文件是否齐全、qimei36 是否真实，"
-              + "或设置 MARVIS_USKEY_URL 指向外部出票服务。换账号没用，换 IP / UA 也无效。"
+              + "插件已按 single 实测形状出票（scene=chat、MarvisExt 8 段）；如果仍连续出现，先检查本机 "
+              + "Marvis 客户端的 4 个 native 文件是否齐全（MARVIS_NATIVE_DIR / 自动扫描）、qimei36 是否真实，"
+              + "Docker 场景可设置 MARVIS_USKEY_URL。这是按设备指纹 / 出口判的风控，换账号没用，换 IP、换 UA 也无效。"
               + `原始返回：${text.slice(0, 300)}`,
           )
         }
