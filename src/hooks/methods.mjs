@@ -30,6 +30,7 @@ import { openIsolatedLogin, findBrowser } from "../marvis/browser.mjs"
 import { resolveAccount } from "../account-name.mjs"
 import { importFromDesktop, desktopAvailable } from "../marvis/desktop.mjs"
 import { fetchUserProfile, accountLabel } from "../marvis/profile.mjs"
+import { getClientAccount, resolveClientAccount, maskOpenid } from "../marvis/client-login.mjs"
 
 /**
  * 登录过程中的 state → 虚拟设备 guid。
@@ -279,7 +280,41 @@ export function methods() {
           async callback() {
             const acct = await importFromDesktop()
             const loginType = acct.loginType === "2" ? "WX" : "QC"
-            return authOf(await withProfile(acct, loginType))
+            const base = authOf(await withProfile(acct, loginType))
+            // 客户端里的 token 是 Marvis 客户端会话，模型网关按 single 实测的 login-type=6 发；
+            // 卡片名仍保留 QQ·/微信· 前缀（accountId 已在上一步算好）。
+            return { ...base, metadata: { ...base.metadata, loginType: "6" } }
+          },
+        }
+      },
+    },
+    {
+      // single 的导入路径：不要求客户端进程正在运行，直接读客户端日志/缓存。
+      // 适合「客户端登录过、但 magpie 运行时客户端没开」的场景。
+      type: "oauth",
+      label: "从本机 Marvis 登录日志导入（无需运行客户端）",
+      async authorize() {
+        let found = null
+        try {
+          found = resolveClientAccount()
+        } catch {
+          found = null
+        }
+        return {
+          url: "",
+          opened: true,
+          method: "auto",
+          instructions: found
+            ? `已找到本机 Marvis 登录态（Marvis · ${maskOpenid(found.openid)}），点完成后导入。`
+            : "本机没找到 Marvis 登录态。请先打开 Marvis 客户端并登录一次（之后可以关掉），再回来点完成。",
+          async callback() {
+            const acct = await getClientAccount()
+            const base = authOf({ ...acct, loginType: acct.loginType ?? "6" })
+            return {
+              ...base,
+              accountId: `Marvis · ${maskOpenid(acct.openid)}`,
+              metadata: { ...base.metadata, loginType: "6" },
+            }
           },
         }
       },

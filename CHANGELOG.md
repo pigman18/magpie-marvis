@@ -3,6 +3,20 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 格式与规矩见 [UPDATING.md](./UPDATING.md)。
 
+## 0.2.59 — 2026-12-07
+
+**修（把 single 0.1.0 的实测请求形状移植回多账号版，解决 0.2.58 仍 4100404）**
+
+- `Marvis-Scene` / `busInfo.marvisScene` 从 `agent_chat` 改为 **`chat`**
+- `Ual-Access-MarvisExt` 从 11 段改为 single 实测的 **8 段字母序**（新增 `originOpenID`，去掉
+  `osVersion` / `taskType` / `clientPlatform` / `isIoa`）；紧凑 JSON
+- `fingerprint.mjs` 逐行对齐 single：`MARVIS_NATIVE_DIR` → 插件 `native/` → **自动扫描本机
+  Marvis 安装目录（取最高版本）**；`init(appKey, clientVersion)` + `getUskey("marvis", busInfo)`
+- `qimei36` / `clientVersion` 按 single 的来源顺序读取；随机 uskey 默认关闭
+- 新增登录方式「从本机 Marvis 登录日志导入（无需运行客户端）」，移植 single 的
+  `MarvisHost.log` 读取、缓存新鲜度择优与续期
+- 保留 0.2.58 的 `MARVIS_USKEY_URL` 外部出票（Docker 场景）与 `MARVIS_ALLOW_RANDOM_USKEY` 开发兜底
+
 ## 0.2.58 — 2026-11-21
 
 **修（4100404：uskey 按请求上下文真实出票，issue #70 / #71 / #72）**
