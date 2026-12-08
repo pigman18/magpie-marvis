@@ -25,7 +25,7 @@ import { InvalidImageError, normalizeMessages } from "../marvis/images.mjs"
 const MODEL_ISSUE =
   /model.*not (found|exist|allowed|available)|no such model|不支持.*模型|模型.*(不存在|未开通|不可用)|无效模型\s*id|4130001|4100402/i
 
-/** 风控（uskey 配额用完 / 缺 MarvisExt）—— 可重试，但要换新 uskey */
+/** 风控（设备/出口/账号累计判定）—— **fail-fast，绝不重试** */
 const RISK_BLOCK = /4100404|风控拦截/
 
 /** 登录态过期 */
@@ -573,15 +573,18 @@ export function loaderHook(input, options = {}) {
           })
         }
         if (RISK_BLOCK.test(text)) {
-          // 风控可重试：换新 uskey 就能过，交给宿主重试
+          // ⚠ 4100404 必须 fail-fast：503 在 magpie 是「可重试」语义，宿主会把一次用户请求
+          //   放大成多次上游请求（社区实测最多 7 次），反而拖长设备冷却。
+          //   官方 MarvisAgent 对 4100404 也是直接终止并提示，不重试。
+          //   403 在 magpie 是非重试语义；仍然只影响本次请求，不会标记登录失效。
           return errorResponse(
-            503,
+            403,
             "risk_blocked",
-            "上游风控拦截：Marvis 的 /v1/chat/completions 会校验 Ual-Access-MarvisExt.uskey "
-              + "是否按本次请求上下文（conv / resp / scene / model / nonce / openid）用 Beacon SDK 现算。"
-              + "插件已按 single 实测形状出票（scene=chat、MarvisExt 8 段）；如果仍连续出现，先检查本机 "
-              + "Marvis 客户端的 4 个 native 文件是否齐全（MARVIS_NATIVE_DIR / 自动扫描）、qimei36 是否真实，"
-              + "Docker 场景可设置 MARVIS_USKEY_URL。这是按设备指纹 / 出口判的风控，换账号没用，换 IP、换 UA 也无效。"
+            "上游风控拦截（4100404）：这是 Marvis 按设备指纹 / 出口 / 账号累计判定的风控，"
+              + "不是登录失效，也不是密钥错。插件已按 single 实测形状出票；本次是 fail-fast，"
+              + "不会自动重试——官方客户端遇到 4100404 也是直接终止，重试只会拖长冷却。"
+              + "请先停用并等待冷却（数分钟到数小时，严重时 1–3 天），先在官方客户端确认恢复，"
+              + "再只发一次 main-auto。换账号没用，换 IP、换 UA 也无效。"
               + `原始返回：${text.slice(0, 300)}`,
           )
         }
