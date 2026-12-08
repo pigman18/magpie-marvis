@@ -1,6 +1,6 @@
 {
   "name": "magpie-marvis",
-  "version": "0.2.60",
+  "version": "0.3.0",
   "description": "magpie / OpenCode provider plugin for Tencent Marvis: its DeepSeek V4 Pro/Flash, Claude Opus/Sonnet 4.6, GPT-5.4, Hy3 and HY Vision models through the Marvis model gateway — no API key to paste, sign in with QQ or WeChat.",
   "type": "module",
   "main": "./index.mjs",
@@ -8,7 +8,13 @@
   "files": [
     "index.mjs",
     "src",
-    "panel",
+    "panel/first-line.html",
+    "panel/first-line.css",
+    "panel/first-line.js",
+    "panel/vision.html",
+    "panel/vision.css",
+    "panel/vision.js",
+    "panel/vision-models.js",
     "README.md",
     "README-TEMPLATE.md",
     "AGENTS.md",
@@ -55,6 +61,15 @@
       "提示词首行替换": "You are Marvis, Tencent's AI assistant."
     },
     "panels": [
+      {
+        "slot": "provider",
+        "title": "视觉模型 Vision model",
+        "titles": {
+          "zh": "视觉模型",
+          "en": "Vision model"
+        },
+        "file": "panel/vision.html"
+      },
       {
         "slot": "provider",
         "title": "首行文本 First line text",

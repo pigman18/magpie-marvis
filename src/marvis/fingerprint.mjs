@@ -14,6 +14,7 @@
 //   · MARVIS_ALLOW_RANDOM_USKEY=1 时的开发兜底（正式环境会 4100404，默认关闭）
 
 import { randomBytes } from "node:crypto"
+import { execFileSync } from "node:child_process"
 import { createRequire } from "node:module"
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
 import { dirname, join } from "node:path"
@@ -78,20 +79,106 @@ function newestUnderApplication(root) {
   return null
 }
 
-/** 找 native 四件套：环境变量 → 插件 native/ → 本机客户端安装目录（最高版本） */
+/** `...\Application\<版本>\win32-native` / `...\Application` → 安装根目录 */
+function rootOf(path) {
+  const normalized = String(path ?? "").replace(/[\\/]+$/, "")
+  const lower = normalized.toLowerCase()
+  const idx = lower.lastIndexOf("\\application")
+  if (idx <= 0) return normalized
+  return normalized.slice(0, idx)
+}
+
+let registryRootsCache = null
+
+/** 从卸载项 DisplayIcon 反推安装根目录；静默升级不会改这个路径 */
+function uninstallRoots() {
+  if (registryRootsCache) return registryRootsCache
+  if (process.platform !== "win32") {
+    registryRootsCache = []
+    return registryRootsCache
+  }
+  const keys = [
+    "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Marvis",
+    "HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Marvis",
+    "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Marvis",
+  ]
+  const roots = new Set()
+  for (const key of keys) {
+    try {
+      const out = execFileSync("reg", ["query", key, "/v", "DisplayIcon"], {
+        encoding: "utf8",
+        windowsHide: true,
+        timeout: 3000,
+      })
+      const match = /DisplayIcon\s+REG_SZ\s+(.+)/i.exec(out)
+      if (!match) continue
+      const icon = match[1].trim().replace(/^"|"$/g, "").replace(/,\d+$/, "")
+      const lower = icon.toLowerCase()
+      const idx = lower.lastIndexOf("\\application\\")
+      if (idx > 0) roots.add(icon.slice(0, idx))
+      else roots.add(dirname(icon))
+    } catch {
+      /* 没有这个卸载项就跳过 */
+    }
+  }
+  registryRootsCache = [...roots]
+  return registryRootsCache
+}
+
+/** 把一个提示路径解析成当前最高版本的 win32-native */
+function resolveFromHint(hint) {
+  const value = String(hint ?? "").trim()
+  if (!value) return ""
+  const root = rootOf(value)
+  if (root) {
+    const newest = newestUnderApplication(root)
+    // 显式指向旧版本目录也先看同一 root 下有没有更高版本：
+    // 客户端静默升级后不需要用户改 MARVIS_NATIVE_DIR。
+    if (newest) return newest
+  }
+  if (hasAll(value)) return value
+  return ""
+}
+
+/**
+ * 找 native 四件套：
+ *   MARVIS_NATIVE_DIR（兼容旧变量）→ MARVIS_CLIENT_ROOT（稳定根）
+ *   → 插件 native/ → 注册表卸载项反推的安装根 → 常见路径。
+ * 每一层都取同一安装根下**版本最高**的 win32-native。
+ */
 export function resolveNativeDir() {
-  const explicit = process.env.MARVIS_NATIVE_DIR
-  if (explicit) return explicit
+  const explicit = String(process.env.MARVIS_NATIVE_DIR || "").trim()
+  if (explicit) {
+    const resolved = resolveFromHint(explicit)
+    if (resolved) return resolved
+  }
+  const clientRoot = String(process.env.MARVIS_CLIENT_ROOT || "").trim()
+  if (clientRoot) {
+    const resolved = resolveFromHint(clientRoot)
+    if (resolved) return resolved
+  }
   const bundled = join(HERE, "..", "..", "native")
   if (hasAll(bundled)) return bundled
+  for (const root of uninstallRoots()) {
+    const found = newestUnderApplication(root)
+    if (found) return found
+  }
   for (const root of CLIENT_ROOTS) {
     const found = newestUnderApplication(root)
     if (found) return found
   }
-  return bundled
+  return explicit || bundled
 }
 
-export const NATIVE_DIR = resolveNativeDir()
+/** live binding：客户端静默升级后旧目录失效时，ensureNativeDir() 会重新解析 */
+export let NATIVE_DIR = resolveNativeDir()
+
+function ensureNativeDir() {
+  if (hasAll(NATIVE_DIR)) return NATIVE_DIR
+  const next = resolveNativeDir()
+  if (next) NATIVE_DIR = next
+  return NATIVE_DIR
+}
 
 let beacon = null
 let beaconTried = false
@@ -119,16 +206,24 @@ function warn(message) {
  * @returns {object | null}
  */
 function loadBeacon(appVersion) {
+  const dir = ensureNativeDir()
+  if (beaconTried && beacon && hasAll(dir)) return beacon
+  // 客户端静默升级后旧版本目录会被删：清掉缓存，重新加载新版本。
+  if (beaconTried && !hasAll(dir)) {
+    beacon = null
+    beaconTried = false
+    beaconError = ""
+  }
   if (beaconTried) return beacon
   beaconTried = true
   beaconVersion = String(appVersion || clientVersion())
   try {
-    const missing = REQUIRED.filter((n) => !existsSync(join(NATIVE_DIR, n)))
+    const missing = REQUIRED.filter((n) => !existsSync(join(dir, n)))
     if (missing.length) {
-      beaconError = `缺 ${missing.join(" / ")}（目录 ${NATIVE_DIR}）。装好 Marvis 客户端后重载插件即可；自定义安装用 MARVIS_NATIVE_DIR 指到 win32-native。`
+      beaconError = `缺 ${missing.join(" / ")}（目录 ${dir}）。装好 Marvis 客户端后重载插件即可；自定义安装用 MARVIS_CLIENT_ROOT 指到安装根目录（如 E:\\Program Files\\Tencent\\Marvis），MARVIS_NATIVE_DIR 仍可指到 win32-native。`
       return null
     }
-    const mod = require(join(NATIVE_DIR, "beacon_napi.node"))
+    const mod = require(join(dir, "beacon_napi.node"))
     try {
       mod.init(APP_KEY, beaconVersion)
     } catch (err) {

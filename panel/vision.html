@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>视觉模型 · 腾讯 Marvis TENCENT</title>
+<link rel="stylesheet" href="vision.css">
+<script src="_magpie/bridge.js"></script>
+<script src="vision.js" defer></script>
+<script src="vision-models.js" defer></script>
+<script src="vision-models.generated.js" defer></script>
+</head>
+<body>
+
+<section class="vm">
+  <div class="vm-row">
+    <span class="vm-value" id="value">（关闭）</span>
+    <button id="open" class="vm-btn" type="button">选择…</button>
+  </div>
+  <p class="vm-status" id="saved" role="status" aria-live="polite"></p>
+
+  <div id="picker" class="vm-picker" hidden>
+    <input id="search" class="vm-search" type="search" placeholder="筛选视觉模型…" autocomplete="off" spellcheck="false">
+    <p class="vm-note" id="note">⚠ 每张图会先多调用一次视觉模型做描述，请求会变慢，并额外消耗一次额度。</p>
+    <div id="tabs" class="vm-tabs" role="tablist"></div>
+    <div id="list" class="vm-list" role="listbox" aria-label="视觉模型列表"></div>
+    <div class="vm-footer">
+      <button id="off" class="vm-link" type="button">关闭视觉桥接</button>
+      <span class="vm-status" id="status" role="status" aria-live="polite"></span>
+    </div>
+    <details class="vm-manual-box">
+      <summary id="manualSummary">手动输入 model id</summary>
+      <div class="vm-manual">
+        <input id="manual" type="text" placeholder="输入 model id，例如 marvis/HY-Vision-2.0-instruct" autocomplete="off" spellcheck="false">
+        <button id="use" class="vm-btn" type="button">使用</button>
+      </div>
+    </details>
+  </div>
+</section>
+</body>
+</html>

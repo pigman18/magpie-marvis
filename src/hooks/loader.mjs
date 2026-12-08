@@ -13,6 +13,16 @@ import { BASE_V1, DEFAULT_MODEL, DISPLAY_BY_SLOT, PROVIDER, canonicalModelId, is
 import { llmHeaders } from "../marvis/protocol.mjs"
 import { normalizeTools } from "../marvis/tool-schema.mjs"
 import { InvalidImageError, normalizeMessages } from "../marvis/images.mjs"
+import {
+  VisionRiskError,
+  bridgeImages,
+  hasImageParts,
+  headerValue,
+  isCaptionRequest,
+  isNativeVisionSlot,
+  isTextOnlySlot,
+  selectedVisionModel,
+} from "../marvis/vision-bridge.mjs"
 
 /**
  * 上游说「模型不行」的信号 —— 只收**模型级**的，映射成 404（搁置这个模型，不打死账号）。
@@ -383,6 +393,8 @@ export function loaderHook(input, options = {}) {
             "X-Magpie-Sign-In": "expired",
           })
         }
+        // 非 Marvis 视觉模型走本地网关时，优先复用调用方自己的鉴权头
+        const incomingAuth = headerValue(init?.headers, ["authorization", "x-api-key"])
 
         /**
          * 发一次上游请求。**每次都重新签 uskey** —— 它是一次性的：
@@ -528,6 +540,45 @@ export function loaderHook(input, options = {}) {
                   return errorResponse(400, "invalid_image", `图片输入无效：${err.message}`)
                 }
                 throw err
+              }
+
+              // 视觉桥接：纯文本主模型 + 图片 → 先让视觉模型转成文字
+              const visionModel = selectedVisionModel(options)
+              const mainSlot = canonicalModelId(json.model)
+              if (!isNativeVisionSlot(mainSlot) && hasImageParts(json.messages)) {
+                if (!visionModel) {
+                  if (isTextOnlySlot(mainSlot)) {
+                    return errorResponse(
+                      400,
+                      "vision_model_required",
+                      "当前模型不支持图片。请在供应商卡片的「视觉模型」里选一个视觉模型，或改选原生视觉模型。",
+                    )
+                  }
+                } else if (!isCaptionRequest(init?.headers, json)) {
+                  try {
+                    const bridged = await bridgeImages({
+                      messages: json.messages,
+                      modelId: visionModel,
+                      account: creds,
+                      incomingAuth,
+                      gatewayBase: process.env.MAGPIE_GATEWAY_URL,
+                      signal: init?.signal,
+                    })
+                    if (bridged.messages !== json.messages) {
+                      json.messages = bridged.messages
+                      changed = true
+                    }
+                  } catch (err) {
+                    if (err instanceof VisionRiskError) {
+                      return errorResponse(403, "risk_blocked", err.message)
+                    }
+                    return errorResponse(
+                      400,
+                      "vision_bridge_failed",
+                      `视觉桥接失败：${err?.message ?? err}`,
+                    )
+                  }
+                }
               }
               // mode=always：用户明确要求「每个请求都换成我填的那句」
               if (firstLine.mode === "always") {

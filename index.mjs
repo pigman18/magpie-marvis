@@ -24,8 +24,11 @@ import { configHook } from "./src/hooks/config.mjs"
 import { authHooks } from "./src/auth.mjs"
 import { modelsHook } from "./src/hooks/models.mjs"
 import { PROVIDER, PROVIDER_NAME, BASE_V1, staticModels, providerModels, DEFAULT_MODEL } from "./src/context.mjs"
+import { maybeRefreshVisionModels } from "./src/vision-models.mjs"
 
 export const MarvisAuthPlugin = async (input, options) => {
+  // 本地 /v1/models 快照，给「视觉模型」面板用；失败静默，面板有内置列表。
+  void maybeRefreshVisionModels({ gatewayBase: process.env.MAGPIE_GATEWAY_URL })
   return {
     config: configHook(),
     auth: authHooks(input, options),

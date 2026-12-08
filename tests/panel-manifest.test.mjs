@@ -59,10 +59,20 @@ test("走 bridge 读改写：options.get / set 都在，且写回保留别的键
     assert.match(js, /magpie\.options\.get\(\)/, "要读当前选项，否则面板打开是空的")
     assert.match(js, /magpie\.options\.set\(/, "要能写选项")
     assert.match(js, /\.\.\.(opts|rest)/, "options.set 是整份替换，写回必须展开读到的整份 opts")
-    assert.ok(js.includes("提示词首行替换"), "写回的是 loader 读的那个键「提示词首行替换」（老的 text / firstLine 一并收掉）")
-    assert.match(js, /submit/, "写回要挂在「保存」按钮的 submit 上")
-    assert.ok(!/addEventListener\("input"/.test(js), "不要边打字边写：options.set 一秒最多一次")
   }
+
+  const firstLine = panels.find((p) => p.file.includes("first-line"))
+  assert.ok(firstLine, "缺少首行文本面板")
+  const fl = panelFiles(firstLine)
+  assert.ok(fl.js.includes("提示词首行替换"), "首行面板写回 loader 读的「提示词首行替换」")
+  assert.match(fl.js, /submit/, "首行文本写回要挂在「保存」按钮的 submit 上")
+  assert.ok(!/addEventListener\("input"/.test(fl.js), "首行文本不要边打字边写：options.set 一秒最多一次")
+
+  const vision = panels.find((p) => p.file.includes("vision"))
+  assert.ok(vision, "缺少视觉模型面板")
+  const vm = panelFiles(vision)
+  assert.ok(vm.js.includes("视觉模型"), "视觉面板写回 loader 读的「视觉模型」")
+  assert.ok(vm.js.includes("HY-Vision-2.0-instruct"), "面板要默认显示 HY-Vision 2.0")
 })
 
 test("面板不得自己发网络请求（沙箱里也没有网络）", () => {
