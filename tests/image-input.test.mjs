@@ -128,7 +128,8 @@ test("loader 将远程图片归一后再发聊天请求，并移除旧 content-l
   try {
     const loader = await loaderHook()(async () => AUTH)
     const originalBody = JSON.stringify({
-      model: "deepseek-v4-1-flash-261017",
+      // 用原生视觉槽位验证图片归一；纯文本槽位 + 图片会被视觉桥接闸门拦下
+      model: "hunyuan-turbos-vision",
       stream: false,
       messages: [
         { role: "user", content: [{ type: "image_url", image_url: { url: PUBLIC_IP_URL } }] },
@@ -144,7 +145,7 @@ test("loader 将远程图片归一后再发聊天请求，并移除旧 content-l
     assert.equal(calls[0].url, PUBLIC_IP_URL)
     assert.equal(calls[1].url, CHAT_URL)
     const sent = JSON.parse(calls[1].init.body)
-    assert.equal(sent.model, "main-auto")
+    assert.equal(sent.model, "hunyuan-turbos-vision")
     assert.equal(sent.messages[0].content[0].image_url.url, DATA_URI)
     assert.equal(calls[1].init.headers["content-length"], undefined)
     assert.equal(calls[1].init.headers["Content-Length"], undefined)

@@ -3,6 +3,31 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 格式与规矩见 [UPDATING.md](./UPDATING.md)。
 
+## 0.3.0 — 2026-12-09
+
+**新增（视觉模型面板 + 协议层视觉桥接）**
+
+- 供应商卡片新增「视觉模型 Vision model」面板：从本地 `GET /v1/models` 拉取全部带
+  `modalities.input: ["text","image"]` 的模型，按 provider 分组、可搜索；选择结果写进插件选项
+  `视觉模型`。面板明确提示「每张图多一次视觉模型请求，会变慢并额外消耗额度」。
+- 纯文本模型（`main-auto` / 0731 等）收到图片时，loader 先调用所选视觉模型生成描述 + OCR，
+  再把图片 part 替换成文字，最后把纯文本请求发给主模型。
+- `marvis/*` 视觉槽位（HY-Vision、venus、Claude、GPT-5.4）直接用当前 Marvis 账号打上游；
+  其他 provider / 路由走 magpie 本地网关，优先复用调用方的鉴权头，也可设置
+  `MARVIS_GATEWAY_KEY` / `MAGPIE_GATEWAY_KEY` 和 `MAGPIE_GATEWAY_URL`。
+- 单请求最多 4 张图（`MARVIS_VISION_MAX_IMAGES`），描述缓存 1 小时；视觉模型失败 /
+  被风控时 fail-fast，不重试。
+- 默认视觉模型为 `marvis/HY-Vision-2.0-instruct`：面板默认显示，可改或选「关闭 / 不启用」；
+  显式关闭后，已知纯文本槽位有图时本地返回 400 `vision_model_required`，不再把图发给
+  0731 等纯文本上游。
+- 「视觉模型」面板改为**内联展开**的「筛选框 + 分组 Tab + 单选 chip」：按模型家族
+  （Anthropic / OpenAI / Google / DeepSeek / Marvis / …）聚合，`Auto` 有独立 Tab；
+  避免 modal `<dialog>` 在 provider iframe 里不参与高度计算、被卡片裁切。
+- **native 目录解析改为稳定安装根 + 自动取最高版本**：优先从注册表卸载项的 `DisplayIcon`
+  反推安装根，其次扫常见路径；新增 `MARVIS_CLIENT_ROOT`（推荐自定义安装用）。
+  旧 `MARVIS_NATIVE_DIR` 即使指向旧版本目录，也会自动解析到同根下当前最高版本；
+  运行中旧目录被静默升级删掉时，下一次出票会重新解析，不需要手动改环境变量。
+
 ## 0.2.60 — 2026-12-08
 
 **改（4100404 改为 fail-fast，不再让宿主重试）**
