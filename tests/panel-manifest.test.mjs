@@ -73,6 +73,10 @@ test("走 bridge 读改写：options.get / set 都在，且写回保留别的键
   const vm = panelFiles(vision)
   assert.ok(vm.js.includes("视觉模型"), "视觉面板写回 loader 读的「视觉模型」")
   assert.ok(vm.js.includes("HY-Vision-2.0-instruct"), "面板要默认显示 HY-Vision 2.0")
+  // 路由插件里同名模型很多：chip 必须画出实际 provider，并标出 auto 路由组
+  assert.ok(vm.js.includes("owned_by"), "provider 要取 /v1/models 的 owned_by")
+  assert.ok(vm.js.includes("vm-chip-prov"), "chip 要渲染 provider")
+  assert.ok(vm.js.includes("magpie_label"), "provider 名优先用 magpie_label 的可读名字")
 })
 
 test("面板不得自己发网络请求（沙箱里也没有网络）", () => {

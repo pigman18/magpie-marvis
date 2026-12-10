@@ -201,6 +201,23 @@
   color: var(--magpie-faint, #888);
 }
 
+.vm-chip-prov {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--magpie-muted, #999);
+}
+
+.vm-chip-badge {
+  flex: 0 0 auto;
+  padding: 0 6px;
+  border: 1px solid var(--magpie-line, #3a3a3a);
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--magpie-faint, #888);
+}
+
+
 .vm-empty {
   padding: 16px 4px;
   font-size: 13px;
