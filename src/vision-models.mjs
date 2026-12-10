@@ -44,6 +44,9 @@ export function normalizeVisionModels(data) {
       id: raw.id,
       name,
       provider: String(raw.owned_by || raw.provider || raw.id.split("/")[0] || "other"),
+      // 面板的分组依据是模型家族，不是 provider：Cursor 的 Claude 也归 Anthropic
+      label: String(raw.magpie_label || ""),
+      auto: raw.id.startsWith("auto/"),
       context: Number(raw.context_length || raw.context_window || raw.context || 0) || 0,
     })
   }

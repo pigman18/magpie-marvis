@@ -36,7 +36,8 @@
       manualEmpty: "请先输入一个 model id",
       use: "使用",
       allTab: "全部",
-      autoTab: "Auto",
+      autoTab: "路由组",
+      autoBadge: "路由组",
       searchPlaceholder: "筛选 {n} 个视觉模型…",
     },
     en: {
@@ -57,42 +58,20 @@
       manualEmpty: "Enter a model id first",
       use: "Use",
       allTab: "All",
-      autoTab: "Auto",
+      autoTab: "Route groups",
+      autoBadge: "route group",
       searchPlaceholder: "Filter {n} vision models…",
     },
   }
 
   // 内置兜底：面板打开时插件可能还没写过快照；这些是 Marvis 自己的原生视觉槽位。
   const FALLBACK = [
-    { id: "marvis/HY-Vision-2.0-instruct", name: "HY-Vision 2.0 instruct", provider: "marvis", context: 32000 },
-    { id: "marvis/venus-vision-llm", name: "venus-vision-llm", provider: "marvis", context: 32000 },
-    { id: "marvis/claude-sonnet-4-6", name: "Claude Sonnet 4.6", provider: "marvis", context: 200000 },
-    { id: "marvis/claude-opus-4-6", name: "Claude Opus 4.6", provider: "marvis", context: 200000 },
-    { id: "marvis/gpt-5.4-2026-03-05", name: "gpt-5.4-2026-03-05", provider: "marvis", context: 400000 },
+    { id: "marvis/HY-Vision-2.0-instruct", name: "HY-Vision 2.0 instruct", provider: "marvis", label: "HY-Vision 2.0 instruct · 腾讯 Marvis", context: 32000 },
+    { id: "marvis/venus-vision-llm", name: "venus-vision-llm", provider: "marvis", label: "venus-vision-llm · 腾讯 Marvis", context: 32000 },
+    { id: "marvis/claude-sonnet-4-6", name: "Claude Sonnet 4.6", provider: "marvis", label: "Claude Sonnet 4.6 · 腾讯 Marvis", context: 200000 },
+    { id: "marvis/claude-opus-4-6", name: "Claude Opus 4.6", provider: "marvis", label: "Claude Opus 4.6 · 腾讯 Marvis", context: 200000 },
+    { id: "marvis/gpt-5.4-2026-03-05", name: "gpt-5.4-2026-03-05", provider: "marvis", label: "gpt-5.4-2026-03-05 · 腾讯 Marvis", context: 400000 },
   ]
-
-  const FAMILY_ORDER = [
-    "Marvis",
-    "Auto",
-    "Anthropic",
-    "OpenAI",
-    "Google",
-    "DeepSeek",
-    "xAI",
-    "月之暗面",
-    "智谱",
-    "Qwen",
-    "MiniMax",
-    "腾讯混元",
-    "阶跃星辰",
-    "小米",
-    "Cursor",
-    "其他",
-  ]
-  const familyRank = (name) => {
-    const index = FAMILY_ORDER.indexOf(name)
-    return index < 0 ? FAMILY_ORDER.length : index
-  }
 
   await magpie.ready
 
@@ -140,7 +119,14 @@
     status.classList.toggle("error", Boolean(isError))
   }
 
-  const displayNameOf = (id) => models.find((m) => m.id === id)?.name || id
+  const displayNameOf = (id) => {
+    const model = models.find((m) => m.id === id)
+    if (!model) return id
+    const provider = model.auto
+      ? `${t.autoBadge} · ${model.provider}`
+      : providerNameOf(model)
+    return provider ? `${model.name} · ${provider}` : model.name
+  }
 
   const contextLabel = (n) => {
     const value = Number(n) || 0
@@ -150,24 +136,26 @@
     return String(value)
   }
 
-  const familyOf = (id, name) => {
-    const s = `${id} ${name}`.toLowerCase()
-    if (id.startsWith("marvis/")) return "Marvis"
-    if (/claude/.test(s)) return "Anthropic"
-    if (/gpt|codex/.test(s)) return "OpenAI"
-    if (/gemini/.test(s)) return "Google"
-    if (/deepseek/.test(s)) return "DeepSeek"
-    if (/grok/.test(s)) return "xAI"
-    if (/kimi/.test(s)) return "月之暗面"
-    if (/glm/.test(s)) return "智谱"
-    if (/qwen/.test(s)) return "Qwen"
-    if (/minimax/.test(s)) return "MiniMax"
-    if (/hy4|hunyuan|hy-vision|混元/.test(s)) return "腾讯混元"
-    if (/step/.test(s)) return "阶跃星辰"
-    if (/mimo/.test(s)) return "小米"
-    if (/muse/.test(s)) return "Cursor"
-    if (id === "auto/auto") return "Auto"
-    return "其他"
+  // 实际供应商名：优先用 magpie_label 的「模型 · 供应商」后半段，退回 owned_by
+  const providerNameOf = (model) => {
+    const label = String(model.label || "")
+    const at = label.lastIndexOf(" · ")
+    const suffix = at > 0 ? label.slice(at + 3).trim() : ""
+    if (suffix && !/^(routing|route) group$/i.test(suffix)) return suffix
+    return model.provider || ""
+  }
+
+  // 非 auto 的供应商列表；marvis 固定第一，其余按数量、名字排
+  const providerIds = () => {
+    const count = (pid) => models.filter((m) => !m.auto && m.provider === pid).length
+    return [...new Set(models.filter((m) => !m.auto).map((m) => m.provider))].sort(
+      (a, b) => Number(b === "marvis") - Number(a === "marvis") || count(b) - count(a) || a.localeCompare(b),
+    )
+  }
+
+  const providerNameFor = (pid) => {
+    const sample = models.find((m) => m.provider === pid && !m.auto)
+    return sample ? providerNameOf(sample) : pid
   }
 
   // 这些 Marvis 槽位实际是 0731 纯文本，不能当视觉模型
@@ -193,15 +181,19 @@
       if (TEXT_ONLY_IDS.has(raw.id)) continue
       const name = String(raw.name || raw.display_name || raw.id)
       if (IMAGE_GEN.test(raw.id) || IMAGE_GEN.test(name)) continue
+      // provider 是真正接的供应商（/v1/models 的 owned_by）；auto/* 是路由组
+      const provider = String(raw.owned_by || raw.provider || raw.id.split("/")[0] || "other")
       out.push({
         id: raw.id,
         name,
-        provider: familyOf(raw.id, name),
+        provider,
+        // magpie 自己拼的可读标签：「GLM-5.3-Flash · Loomy（讯飞）」「… · routing group」
+        label: String(raw.magpie_label || raw.label || ""),
         auto: raw.id.startsWith("auto/"),
         context: Number(raw.context || raw.context_length || raw.context_window || 0) || 0,
       })
     }
-    out.sort((a, b) => familyRank(a.provider) - familyRank(b.provider) || a.name.localeCompare(b.name))
+    out.sort((a, b) => a.provider.localeCompare(b.provider) || a.name.localeCompare(b.name))
     return out
   }
 
@@ -229,7 +221,7 @@
     for (const model of normalizeModels(FALLBACK)) byId.set(model.id, model)
     for (const model of generatedList) byId.set(model.id, model)
     models = [...byId.values()].sort(
-      (a, b) => familyRank(a.provider) - familyRank(b.provider) || a.name.localeCompare(b.name),
+      (a, b) => a.provider.localeCompare(b.provider) || a.name.localeCompare(b.name),
     )
     if (generatedList.length) generated = true
     loading = false
@@ -239,13 +231,11 @@
 
   const renderTabs = () => {
     tabsEl.textContent = ""
-    const families = [...new Set(models.map((m) => m.provider))]
-      .filter((name) => name !== "Auto")
-      .sort((a, b) => familyRank(a) - familyRank(b))
+    const providers = providerIds()
     const tabs = [
       { key: "all", label: t.allTab },
       { key: "__auto", label: t.autoTab },
-      ...families.map((name) => ({ key: name, label: name })),
+      ...providers.map((pid) => ({ key: `p:${pid}`, label: providerNameFor(pid) })),
     ]
     for (const tab of tabs) {
       const button = document.createElement("button")
@@ -269,9 +259,18 @@
     const q = search.value.trim().toLowerCase()
     let base = models
     if (activeTab === "__auto") base = models.filter((m) => m.auto)
-    else if (activeTab !== "all") base = models.filter((m) => m.provider === activeTab)
+    else if (activeTab.startsWith("p:")) {
+      const pid = activeTab.slice(2)
+      base = models.filter((m) => !m.auto && m.provider === pid)
+    }
     const filtered = q
-      ? base.filter((m) => m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q))
+      ? base.filter(
+          (m) =>
+            m.name.toLowerCase().includes(q) ||
+            m.id.toLowerCase().includes(q) ||
+            m.provider.toLowerCase().includes(q) ||
+            String(m.label || "").toLowerCase().includes(q),
+        )
       : base
 
     if (!filtered.length) {
@@ -284,17 +283,19 @@
 
     const groups = new Map()
     for (const model of filtered) {
-      const group = groups.get(model.provider) || []
+      const key = model.auto ? "__auto" : model.provider
+      const group = groups.get(key) || []
       group.push(model)
-      groups.set(model.provider, group)
+      groups.set(key, group)
     }
 
-    for (const [family, items] of [...groups.entries()].sort(
-      (a, b) => familyRank(a[0]) - familyRank(b[0]),
+    const order = ["__auto", ...providerIds()]
+    for (const [key, items] of [...groups.entries()].sort(
+      (a, b) => order.indexOf(a[0]) - order.indexOf(b[0]),
     )) {
       const header = document.createElement("div")
       header.className = "vm-group"
-      header.textContent = family
+      header.textContent = key === "__auto" ? t.autoTab : providerNameFor(key)
       list.append(header)
 
       const chips = document.createElement("div")
@@ -304,7 +305,7 @@
         chip.type = "button"
         chip.className = "vm-chip"
         chip.dataset.id = model.id
-        chip.title = model.id
+        chip.title = model.label || model.id
         chip.setAttribute("role", "option")
         chip.setAttribute("aria-selected", String(model.id === selected))
 
@@ -318,6 +319,20 @@
         name.className = "vm-chip-name"
         name.textContent = model.name
         chip.append(name)
+        // 具体模型由分组头/Tab 显示 provider；路由组没有单一 provider，
+        // 在 chip 上标「路由组」并显示网关默认落点
+        if (model.auto) {
+          const badge = document.createElement("span")
+          badge.className = "vm-chip-badge"
+          badge.textContent = t.autoBadge
+          chip.append(badge)
+          if (model.provider) {
+            const prov = document.createElement("span")
+            prov.className = "vm-chip-prov"
+            prov.textContent = model.provider
+            chip.append(prov)
+          }
+        }
         const ctx = contextLabel(model.context)
         if (ctx) {
           const meta = document.createElement("span")

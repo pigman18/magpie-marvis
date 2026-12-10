@@ -3,6 +3,18 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 格式与规矩见 [UPDATING.md](./UPDATING.md)。
 
+## 0.3.1 — 2026-12-10
+
+**改（视觉模型面板显示真实 provider）**
+
+- 面板从「按模型家族分组」改为**按实际 provider 分组**（`腾讯 Marvis TENCENT` /
+  `eazydata` / `Loomy（讯飞）` …）；每个 chip 也显示 provider（`owned_by` / `magpie_label`），
+  同名模型（例如 `auto/claude-sonnet-4-5` 和 `eazydata/claude-sonnet-4.5`）可以区分。
+- `auto/*` 不再混在模型家族里，单独放进「路由组」Tab；chip 标「路由组」并同时显示
+  网关返回的默认 provider。搜索支持按 provider 过滤（输入 `cursor`、`eazydata`、`marvis` 等）。
+- 生成快照 `panel/vision-models.generated.js` 增加 `label`（`magpie_label` 的可读名）
+  与 `auto` 字段；面板兼容旧快照，缺字段时退回 `owned_by`。
+
 ## 0.3.0 — 2026-12-09
 
 **新增（视觉模型面板 + 协议层视觉桥接）**
