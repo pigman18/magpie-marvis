@@ -13,6 +13,7 @@ import { BASE_V1, DEFAULT_MODEL, DISPLAY_BY_SLOT, PROVIDER, canonicalModelId, is
 import { llmHeaders, newResponseId } from "../marvis/protocol.mjs"
 import { parseServedMeta, hasServedMeta, formatServedMeta } from "../marvis/served.mjs"
 import { modelRouteEnabled, routeModel } from "../marvis/model-route.mjs"
+import { riskCooldownRemainingMs, recordRiskBlock, clearRiskCooldown } from "../marvis/cooldown.mjs"
 import { normalizeTools } from "../marvis/tool-schema.mjs"
 import { InvalidImageError, normalizeMessages } from "../marvis/images.mjs"
 
@@ -385,6 +386,54 @@ export function loaderHook(input, options = {}) {
             "X-Magpie-Sign-In": "expired",
           })
         }
+        /** 冷却期内本地 403（不出网）；入口与 403 兜底重试共用 */
+        const cooldownLocalResponse = (ms) => {
+          const waitMin = Math.max(1, Math.ceil(ms / 60_000))
+          try {
+            console.warn(`[marvis-cooldown] 设备处于 4100404 冷却中，剩余约 ${waitMin} 分钟，本次请求未发往上游`)
+          } catch {
+            /* 日志失败不影响拦截 */
+          }
+          return errorResponse(
+            403,
+            "risk_blocked",
+            `设备处于 4100404 风控冷却中，还剩约 ${waitMin} 分钟；冷却期内所有账号都不会请求上游；` +
+              "请等待冷却结束或先在本机官方客户端确认恢复。",
+          )
+        }
+        /** 上游返回 4100404：记一次设备级冷却并统一返回 403 risk_blocked（主流程与兜底重试共用） */
+        const riskBlockedResponse = (text) => {
+          let cooldownNote = ""
+          try {
+            const info = recordRiskBlock(creds.guid, "")
+            if (info.disabled) {
+              cooldownNote = "" // 测试用禁用开关
+            } else if (info.persisted === false) {
+              cooldownNote = "（冷却状态未能写入临时目录，下一次请求不会自动拦截）"
+            } else if (info.remainingMs > 0) {
+              const waitMin = Math.max(1, Math.ceil(info.remainingMs / 60_000))
+              cooldownNote = `设备已进入冷却（约 ${waitMin} 分钟），期间不会重试。`
+            }
+          } catch {
+            /* 冷却状态写失败不影响返回 403 */
+          }
+          return errorResponse(
+            403,
+            "risk_blocked",
+            "上游风控拦截（4100404）：这是 Marvis 按设备指纹 / 出口 / 账号累计判定的风控，"
+              + "不是登录失效，也不是密钥错。插件已按当前协议形状（agent_chat / 本地或原生 uskey）出票；本次是 fail-fast，"
+              + "不会自动重试——官方客户端遇到 4100404 也是直接终止，重试只会拖长冷却。"
+              + "请先停用并等待冷却（数分钟到数小时，严重时 1–3 天），先在官方客户端确认恢复，"
+              + "再只发一次 main-auto。换账号没用，换 IP、换 UA 也无效。"
+              + `原始返回：${text.slice(0, 300)}`
+              + cooldownNote,
+          )
+        }
+        // 设备级 4100404 冷却（键优先用 guid，同一 guid 的所有账号共享）：
+        // 冷却期内直接本地 403 risk_blocked，不发任何上游请求，也避免宿主轮换账号继续出网。
+        // 放在 body 解析 / uskey / 路由 / 403 兜底重试之前，入口即拦。
+        const cooldownMs = riskCooldownRemainingMs(creds.guid, "")
+        if (cooldownMs > 0) return cooldownLocalResponse(cooldownMs)
         /**
          * 发一次上游请求。**每次都重新签 uskey** —— 它是一次性的：
          * 403 兜底重试若复用上一次的 uskey，会直接撞风控（`risk_blocked`），
@@ -467,6 +516,14 @@ export function loaderHook(input, options = {}) {
             delete merged["Content-Encoding"]
           }
           const res = await fetch(url, { ...init, body: payload, headers: merged })
+          // 上游成功（2xx）说明设备已恢复：清除该设备冷却与退避轮次
+          if (res?.ok) {
+            try {
+              clearRiskCooldown(creds.guid, "")
+            } catch {
+              /* 冷却状态写失败不影响响应 */
+            }
+          }
           // 只读模型元信息响应头（不读业务流、不打印凭据头）；MARVIS_LOG_SERVED=0 可关闭日志
           try {
             const meta = parseServedMeta(res?.headers)
@@ -493,13 +550,31 @@ export function loaderHook(input, options = {}) {
         /**
          * 403 兜底：把首行换成兜底句，**重试一次**。
          * 成功返回规范化后的响应；失败返回 null（落回统一诊断，不把第二次的错误文本当结果）。
+         * 例外：重试撞上 4100404 / 401 时按主流程同样分流——4100404 必须记冷却并返回
+         * 403 risk_blocked，不能吞掉它再报成 content_filtered（否则冷却是漏的、宿主会继续换账号打）。
          */
         const retryWithFallbackFirstLine = async (json) => {
           const next = withFirstLineInBody(json, firstLine.text)
           if (next === json) return null // 三处都找不到 system 文本，无从下手
+          // 并发请求可能刚刚触发 4100404 冷却：重试前重新检查，命中就本地拦下
+          const retryCooldownMs = riskCooldownRemainingMs(creds.guid, "")
+          if (retryCooldownMs > 0) return cooldownLocalResponse(retryCooldownMs)
           try {
             const retry = await callUpstream(JSON.stringify(next))
-            return retry.ok ? normalizeStreaming(retry) : null
+            if (retry.ok) return normalizeStreaming(retry)
+            let retryText = ""
+            try {
+              retryText = await retry.clone().text()
+            } catch {
+              /* 读不出来就按状态码判 */
+            }
+            if (RISK_BLOCK.test(retryText)) return riskBlockedResponse(retryText)
+            if (AUTH_EXPIRED.test(retryText) || retry.status === 401) {
+              return errorResponse(401, "sign_in_expired", "Marvis 登录态已过期，请重新登录。", {
+                "X-Magpie-Sign-In": "expired",
+              })
+            }
+            return null
           } catch {
             return null
           }
@@ -610,16 +685,9 @@ export function loaderHook(input, options = {}) {
           //   放大成多次上游请求（社区实测最多 7 次），反而拖长设备冷却。
           //   官方 MarvisAgent 对 4100404 也是直接终止并提示，不重试。
           //   403 在 magpie 是非重试语义；仍然只影响本次请求，不会标记登录失效。
-          return errorResponse(
-            403,
-            "risk_blocked",
-            "上游风控拦截（4100404）：这是 Marvis 按设备指纹 / 出口 / 账号累计判定的风控，"
-              + "不是登录失效，也不是密钥错。插件已按 0.4.0 当前协议形状（agent_chat / 本地或原生 uskey）出票；本次是 fail-fast，"
-              + "不会自动重试——官方客户端遇到 4100404 也是直接终止，重试只会拖长冷却。"
-              + "请先停用并等待冷却（数分钟到数小时，严重时 1–3 天），先在官方客户端确认恢复，"
-              + "再只发一次 main-auto。换账号没用，换 IP、换 UA 也无效。"
-              + `原始返回：${text.slice(0, 300)}`,
-          )
+          // 0.4.1：记一次设备级冷却（首次 10 分钟，后续翻倍，封顶 2 小时），冷却期内
+          //   所有账号在 fetch 入口直接本地 403，不再打上游。
+          return riskBlockedResponse(text)
         }
         if (MODEL_ISSUE.test(text) || response.status === 404) {
           // 模型级错误 → 404，只搁置这个模型，不打死账号（AGENTS 坑 6）

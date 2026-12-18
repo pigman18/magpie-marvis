@@ -10,6 +10,13 @@
 
 import test from "node:test"
 import assert from "node:assert/strict"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+// 真实 e2e 不污染本机真实冷却状态，也不被本机已有冷却拦成 403
+if (!process.env.MARVIS_COOLDOWN_FILE) {
+  process.env.MARVIS_COOLDOWN_FILE = join(tmpdir(), `magpie-marvis-cooldown-e2e-${process.pid}.json`)
+}
 
 const TOKEN = process.env.MARVIS_TOKEN ?? ""
 const OPENID = process.env.MARVIS_OPENID ?? ""

@@ -3,6 +3,13 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 格式与规矩见 [UPDATING.md](./UPDATING.md)。
 
+## 0.4.1 — 2026-12-19
+
+**修复（默认不发送 `Marvis-Model-Level` + 4100404 设备级自动冷却）**
+
+- 默认不再发送 `Marvis-Model-Level` 请求头（仅显式 `MARVIS_MODEL_LEVEL` / `opts.modelLevel` / `MARVIS_MODEL_ROUTE=1` 路由结果有值时发送）；依据：参考 facron2004 2026-12-17 线格式抓包核对（非本仓库抓包），官方请求头里没有此头，其注释称多发会被判风控。
+- 新增 4100404 设备级冷却：首次 10 分钟、上一轮结束后再次触发指数退避（20 / 40 / 80，封顶 2 小时；同一轮内并发重复不升级）；冷却期内同一设备（guid）的所有账号在本地直接返回 `403 risk_blocked`、不再向上游发请求；403 兜底重试撞上 4100404 同样记冷却；补全请求成功后清除冷却。状态文件在系统临时目录 `magpie-marvis-cooldown.json`，`MARVIS_COOLDOWN_FILE` 可覆盖，`MARVIS_COOLDOWN_DISABLE=1` 仅测试用。
+
 ## 0.4.0 — 2026-12-19
 
 **升级（全新 0.4.0 实现：官方槽位优先 + 最新 Marvis 客户端要求 + 纯 JS 本地 uskey + 新请求形状）**
