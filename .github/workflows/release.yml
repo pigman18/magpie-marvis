@@ -101,7 +101,7 @@ jobs:
             const fs = require("fs");
             const v = process.argv[1];
             const text = fs.readFileSync("CHANGELOG.md", "utf8");
-            const re = new RegExp("^##\\\\s+" + v.replace(/\\./g, "\\\\.") + "[^\\n]*\\n([\\s\\S]*?)(?=^##\\\\s|$(?![\\s\\S]))", "m");
+            const re = new RegExp("^##\\s+" + v.replace(/\\./g, "\\.") + "[^\\n]*\\n([\\s\\S]*?)(?=^##\\s|$(?![\\s\\S]))", "m");
             const m = text.match(re);
             process.stdout.write(m ? m[1].trim() : "");
           ' "$VERSION")"
