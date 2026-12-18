@@ -88,11 +88,11 @@ function newestUnderApplication(root) {
   return null
 }
 
-/** `...\Application\<版本>\win32-native` / `...\Application` → 安装根目录 */
+/** `...\Application\<版本>\win32-native` / `...\Application` → 安装根目录（Windows / POSIX 路径都认） */
 function rootOf(path) {
   const normalized = String(path ?? "").replace(/[\\/]+$/, "")
   const lower = normalized.toLowerCase()
-  const idx = lower.lastIndexOf("\\application")
+  const idx = Math.max(lower.lastIndexOf("\\application"), lower.lastIndexOf("/application"))
   if (idx <= 0) return normalized
   return normalized.slice(0, idx)
 }
