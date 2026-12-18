@@ -1,7 +1,19 @@
 # NOTICE
 
 本项目的部分**协议原语与工程模式**提炼自以下以 MIT 许可发布的项目。实现已改写为厂商无关的通用版本：
-没有复制厂商域名、签名算法、登录页选择器、模型目录或额度表。
+除下文单列的纯 JS uskey 外，没有复制厂商域名、签名算法、登录页选择器、模型目录或额度表。
+
+## MiraiHub（纯 JS uskey）
+
+- 来源：https://github.com/HanHan666666/MiraiHub（Copyright (c) 2026 HanHan666666，MIT）
+- 参考移植：https://github.com/facron2004/magpie-marvis 的 `src/marvis/local-uskey.mjs`
+- 吸收内容：纯 JS uskey 签名算法（TLV 模板 + TEA + AES + 自定义 base64），落于本项目 `src/marvis/local-uskey.mjs`。
+- 完整许可正文与说明见 [THIRD-PARTY.md](./THIRD-PARTY.md)。
+
+## unclecode/modelprint（指纹探针集）
+
+- 来源：https://github.com/unclecode/modelprint 0.8.0（Copyright (c) 2026 Unclecode / Hossein Tohidi，MIT）
+- 吸收内容：`scripts/modelprint/probes/` 探针定义与 `scripts/modelprint/*.mjs` 适配脚本，供 `scripts/modelprint-fingerprint-method.md` 的方法使用；完整许可见 `scripts/modelprint/LICENSE` 和 [THIRD-PARTY.md](./THIRD-PARTY.md)。
 
 ## magpie-community/plugins
 

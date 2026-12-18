@@ -14,10 +14,10 @@
 //   · 用户有的字段 → 保留用户的（`limit.context` / `limit.output` / `modalities` / `name` …）
 //   · 用户没有的字段 → 用默认值补
 //   · 默认表里有、用户配置里没有的模型 → 追加（新版本新增模型能自动出现）
-//   · 能归一到默认表的旧条目（数字下标 `"0"`…`"7"` / 槽位名 `main-auto` / 真实显示名）
-//     → 归一成真实显示名，`apiId` 保留上游槽位名
+//   · 能归一到默认表的旧条目（槽位名如 `main-auto` / 真实显示名）
+//     → 归一成真实显示名，`apiId` 保留上游槽位名；纯数字旧下标不再做别名映射
 //   · 默认表外的手工 / 旧槽位（`app-auto` / `file-auto` / `computer-auto` / `browser-auto` …）
-//     → **原样保留**，键 / id / name 都不改写成别的模型
+//     → **原样保留**，键 / id / name 都不改写成别的模型（纯数字旧下标无合法 id 才丢弃）
 //   · 只有 `isUnavailableModel` 明确判为不可用的条目（当前只有 `kimi-k2.5`）被删除
 //
 // 边界一句话：**不可用 denylist + 其余保留**。默认表（TABLE）是**对外展示目录**，
@@ -108,7 +108,8 @@ function isUnavailableEntry(...values) {
  */
 function normalizeName(rawName, id) {
   const name = trimmedText(rawName)
-  return name === "" || toDisplayName(name) !== name ? id : name
+  if (name === "" || isBareIndex(name) || toDisplayName(name) !== name) return id
+  return name
 }
 
 /** 合并一个默认表内的模型：用户字段优先，缺的用默认值补；键 / id / name 一律用真实显示名 */
@@ -189,7 +190,7 @@ export function mergeModels(defaults, user) {
   } else if (user && typeof user === "object") {
     for (const [key, um] of Object.entries(user)) {
       if (!um || typeof um !== "object" || Array.isArray(um)) continue
-      // 键可能是显示名、旧槽位名（main-auto）、旧数字下标；都归一成显示名。
+      // 键可能是显示名或槽位名（main-auto）：能匹配默认表的归一成显示名；旧数字下标不再映射。
       const matched = matchDefaultKey(defaults, key, um.id, um.apiId)
       if (matched) {
         out[matched] = mergeModel(um, defaults[matched], matched)

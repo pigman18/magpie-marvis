@@ -5,10 +5,10 @@
 //   推理   /v1/chat/completions   （OpenAI 兼容，不需要 UAL 签名）
 //   业务   /v3/*                  （钱包、用户信息；需要 md5 签名）
 //
-// ⚠ 模型表来自 Marvis 自己的 `_internal/CONFIG`（Fernet 加密的 config_defaults.yaml）。
+// ⚠ 0.4.0 模型表对应 Marvis 1.60.3800.x 客户端的公共槽位（8 条）。
 //   `model` 字段填的是**槽位名**，服务端再路由到真实模型
-//   （例：`main-auto` → 实际 `deepseek-v4-1-flash-261017`）。
-//   响应体的 `model` 字段会回真实模型名，看那个才是准的。
+//   （例：`main-auto` 按难度动态路由到 `deepseek-v4.1-flash-external` 或 `server:290773`）。
+//   响应头 `Marvis-Actual-Model` / `Marvis-Routed-Model` 与响应体 `model` 才是实际模型。
 
 /** 厂商 id：agent 用 `<id>/<model>` 命名 */
 export const PROVIDER = "marvis"
@@ -82,47 +82,24 @@ const DEFAULT_OUTPUT = 32_000
  * 静态模型表 —— 没人登录时也能显示。
  *
  * 每条：`[槽位 id, 显示名, 上下文, 能力]`
- *   · `auto` 结尾的是服务端自动路由槽位（"按任务难度匹配 Hy4 / DeepSeek V4.1 Flash"）
- *   · 其余是显式模型
+ *   · `main-auto` 是服务端自动路由槽位（显示名 `auto`），按难度动态选模型，
+ *     所以 `SERVED_BY_SLOT["main-auto"]` 是 `null`（无单一预期值）
+ *   · 其余是显式槽位，槽位名即上游模型名
  *
- * ⚠ 只列**真实存在**的槽位（来自 config_defaults.yaml 的 25 条注册表），
- *   不猜、不补。`local_model` / `warmup_model` / `*placeholder` 是内部占位，不对外。
+ * 0.4.0 不再保留旧 18 槽位表、旧数字下标别名、旧显示名别名：这些属于旧 single 协议，
+ * 与新客户端 1.60.3800.x 的模型表不一致。
  */
 const TABLE = [
-  // ── 全量 18 槽位模型表（还原客户端全部槽位） ───────────────────
-  ["main-auto", "main-auto", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
-  ["deepseek-v4-pro-external", "deepseek-v4-pro-202606", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
-  ["hy3-preview-agent", "deepseek-v4-flash-ga-260731", 1_000_000, { reasoning: true, tools: true }],
-  ["hy3-preview-agent-real", "hy3", 1_000_000, { reasoning: true, tools: true }],
-  ["claude-sonnet-4-6", "claude-sonnet-4-6", 1_000_000, { reasoning: true, tools: true, vision: true }],
-  ["claude-opus-4-6", "claude-opus-4-6", 1_000_000, { reasoning: true, tools: true, vision: true }],
-  ["gpt-5.4", "gpt-5.4-2026-03-05", 1_000_000, { reasoning: true, tools: true, vision: true }],
+  // 优先派遣：deepseek-v4.1-flash-official（同时是 DEFAULT_MODEL）；其余按稳定顺序排列
+  ["deepseek-v4.1-flash-official", "deepseek-v4.1-flash-official", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
+  ["deepseek-v4.1-flash-external", "deepseek-v4.1-flash-external", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
+  ["main-auto", "auto", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
+  ["deepseek-v4-flash-volcengine", "deepseek-v4-flash-volcengine", 1_000_000, { reasoning: true, tools: true, efforts: ["low", "high", "max"] }],
+  ["hy4", "hy4", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
+  ["hy4-flash", "hy4-flash", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
   ["hunyuan-turbos-vision", "HY-Vision-2.0-instruct", 32_000, { vision: true }],
-  ["app-auto", "app-auto", 1_000_000, { reasoning: true, tools: true }],
-  ["file-auto", "file-auto", 1_000_000, { reasoning: true, tools: true }],
-  ["computer-auto", "computer-auto", 1_000_000, { reasoning: true, tools: true }],
-  ["browser-auto", "browser-auto", 1_000_000, { reasoning: true, tools: true }],
-  ["hy4", "hy4", 1_000_000, { reasoning: true, tools: true }],
-  ["qwen-finetune-Dpo-1020", "qwen-finetune-Dpo-1020", 1_000_000, { reasoning: true, tools: true }],
-  ["deepseek-v4.1-flash-official", "deepseek-v4.1-flash-official", 1_000_000, { reasoning: true, tools: true }],
-  ["deepseek-v4.1-flash-external", "deepseek-v4.1-flash-external", 1_000_000, { reasoning: true, tools: true }],
-  ["hunyuan-2.0-instruct-20251111", "hunyuan-2.0-instruct-20251111", 1_000_000, { reasoning: true, tools: true }],
-  ["venus-vision-llm", "venus-vision-llm", 32_000, { vision: true }],
+  ["venus-vision-llm", "qwen3-vision", 32_000, { vision: true, tools: true }],
 ]
-
-/**
- * 旧版存量的模型 ID 别名。
- *
- * ⚠ 0.2.x 的 `staticModels()` 返回的是数组，magpie 把它持久化成了数组下标
- * `"0"…"7"`；路由组因此写着 `marvis/0`，请求体里的 `model` 也是 `"0"`，
- * 上游会回 `400 无效模型 id`。
- *
- * 新配置会改成按槽位名存，但用户已有的路由不能作废 —— 所以在 loader 里
- * 把纯数字 ID 映射回 TABLE 顺序对应的槽位，旧路由继续可用。
- */
-export const MODEL_ALIASES = Object.freeze(
-  Object.fromEntries(TABLE.map(([id], index) => [String(index), id])),
-)
 
 /**
  * provider 卡片里的开关（magpie 的 `auth.options`，#2038）。
@@ -178,59 +155,51 @@ export const PLUGIN_OPTIONS = Object.freeze([
   }),
 ])
 
-/**
- * 槽位「应该」服务哪个上游模型名 —— 自查探针与测试共用。
- *
- * ⚠ 不能直接拿 `DISPLAY_BY_SLOT` 比：显示名里有**我们加的后缀**
- *   （`deepseek-v4-1-flash-261017-antidowngrade`），而上游回的 model 一直是
- *   `deepseek-v4-1-flash-261017`。后缀只是 UI 标记，剥掉才是上游名字。
- *
- * @param {string} slot
- * @returns {string}
- */
-export const OURS_DISPLAY_SUFFIX = "-antidowngrade"
-
-export function expectedServedModel(slot) {
-  const display = DISPLAY_BY_SLOT[slot] ?? slot
-  return display.endsWith(OURS_DISPLAY_SUFFIX) ? display.slice(0, -OURS_DISPLAY_SUFFIX.length) : display
-}
-
 /** 槽位名 → 卡片/路由上显示的真实模型名 */
 export const DISPLAY_BY_SLOT = Object.freeze(
   Object.fromEntries(TABLE.map(([slot, name]) => [slot, name])),
 )
-
-/**
- * 已下线的**旧显示名** → 当前槽位。
- *
- * ⚠ 与 `MODEL_ALIASES`（数字下标）分开：那个锁的是 TABLE 位置契约，这个只管改过名的条目。
- *
- * `deepseek-v4-pro-external` 在 0.2.22 及以前的展示名是 `deepseek-v4-pro-202606`；
- * 2026-11-13 实测该槽位实际回 `deepseek-v4-1-flash-261017`，显示名随之改。
- * 用户的路由组里可能还写着旧名字（`marvis/deepseek-v4-pro-202606`）——
- * 不归一就会被原样发给上游，回 `400 无效模型id`，等于升级即打断在用的路由。
- */
-const LEGACY_DISPLAY_ALIASES = Object.freeze({
-  "deepseek-v4-pro-202606": "deepseek-v4-pro-external",
-  "deepseek-v4-1-flash-261017": "main-auto",
-  "deepseek-v4-1-flash-261017-antidowngrade": "deepseek-v4-pro-external",
-  "deepseek-v4-1-flash-261017 (防降级)": "deepseek-v4-pro-external",
-})
 
 /** 真实模型名 → 上游接受的槽位名 */
 export const SLOT_BY_DISPLAY = Object.freeze(
   Object.fromEntries(TABLE.map(([slot, name]) => [name, slot])),
 )
 
+/** `main-auto` 动态路由的已知落点（仅文档/诊断参考，不代表只有这两个） */
+export const MAIN_AUTO_ROUTES = Object.freeze([
+  "deepseek-v4.1-flash-external",
+  "server:290773",
+])
+
+/**
+ * 槽位实际会服务哪个上游模型名 —— 自查探针与测试共用。
+ *   · `main-auto` 动态路由 → `null`（没有单一预期值）
+ *   · 显式槽位 → 槽位名本身
+ *   · 未知槽位 → 原样返回
+ */
+export const SERVED_BY_SLOT = Object.freeze(
+  Object.fromEntries(TABLE.map(([slot]) => [slot, slot === "main-auto" ? null : slot])),
+)
+
+/**
+ * @param {unknown} slot
+ * @returns {string | null}
+ */
+export function expectedServedModel(slot) {
+  const id = String(slot ?? "")
+  if (Object.prototype.hasOwnProperty.call(SERVED_BY_SLOT, id)) return SERVED_BY_SLOT[id]
+  return id
+}
+
 /**
  * 把模型 ID 归一成上游槽位名；未知 ID 原样返回。
- * 支持：旧数字下标 `"0"`、已下线的旧显示名、真实模型名、已经是槽位名。
+ * 0.4.0 只认当前显示名与槽位名；旧数字下标 / 旧显示名不再映射。
  * @param {unknown} model
  * @returns {string}
  */
 export function canonicalModelId(model) {
   const id = String(model ?? "")
-  return MODEL_ALIASES[id] ?? LEGACY_DISPLAY_ALIASES[id] ?? SLOT_BY_DISPLAY[id] ?? id
+  return SLOT_BY_DISPLAY[id] ?? id
 }
 
 /** 已确认会持续失败、必须在本地拦截的模型 ID；其他旧槽位仍由上游判定。 */
@@ -347,5 +316,5 @@ export function providerModels() {
   return out
 }
 
-/** 默认模型（magpie 路由的兜底） */
-export const DEFAULT_MODEL = "main-auto"
+/** 默认模型（magpie 路由的兜底；优先派遣 deepseek-v4.1-flash-official） */
+export const DEFAULT_MODEL = "deepseek-v4.1-flash-official"

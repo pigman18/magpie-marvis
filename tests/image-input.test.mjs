@@ -4,9 +4,20 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 
-import { providerModels, staticModels } from "../src/context.mjs"
-import { loaderHook } from "../src/hooks/loader.mjs"
-import { InvalidImageError, normalizeMessages } from "../src/marvis/images.mjs"
+// 离线出票：不读本机 Marvis 客户端、不触网，也不启用 opt-in 的 model_route
+process.env.MARVIS_USKEY_MODE = "local"
+process.env.MARVIS_QIMEI36 = "0123456789abcdef0123456789abcdef0123"
+process.env.MARVIS_NATIVE_DIR = "Z:\\__no_such_marvis_native__"
+process.env.MARVIS_CLIENT_ROOT = "Z:\\__no_such_marvis_client__"
+process.env.MARVIS_CLIENT_VERSION = "1.60.3800.870"
+process.env.MARVIS_PLATFORM_VERSION = "1.60.3800.92"
+delete process.env.MARVIS_USKEY_URL
+delete process.env.MARVIS_ALLOW_RANDOM_USKEY
+delete process.env.MARVIS_MODEL_ROUTE
+
+const { providerModels, staticModels } = await import("../src/context.mjs")
+const { loaderHook } = await import("../src/hooks/loader.mjs")
+const { InvalidImageError, normalizeMessages } = await import("../src/marvis/images.mjs")
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zq3cAAAAASUVORK5CYII="
 const DATA_URI = `data:image/png;base64,${PNG}`
@@ -24,8 +35,8 @@ const AUTH = Object.freeze({
   },
 })
 
-test("main-auto 在 config 与 provider.models 两种形状里都声明可收图", () => {
-  const id = "deepseek-v4-1-flash-261017"
+test("main-auto 在 config 与 provider.models 两种形状里都声明可收图（显示名 auto）", () => {
+  const id = "auto"
   const staticModel = staticModels()[id]
   assert.equal(staticModel.apiId, "main-auto")
   assert.equal(staticModel.attachment, true)
@@ -128,7 +139,7 @@ test("loader 将远程图片归一后再发聊天请求，并移除旧 content-l
   try {
     const loader = await loaderHook()(async () => AUTH)
     const originalBody = JSON.stringify({
-      // 用原生视觉槽位验证图片归一；纯文本槽位 + 图片会被视觉桥接闸门拦下
+      // 用原生视觉槽位验证图片归一（插件只做格式归一，不做视觉桥接）
       model: "hunyuan-turbos-vision",
       stream: false,
       messages: [

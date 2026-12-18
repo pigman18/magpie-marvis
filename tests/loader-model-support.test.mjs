@@ -19,8 +19,19 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 
-import { loaderHook, DEFAULT_MODEL } from "../src/hooks/loader.mjs"
-import { DISPLAY_BY_SLOT, MODEL_ALIASES } from "../src/context.mjs"
+// 离线出票：不读本机 Marvis 客户端、不触网，也不启用 opt-in 的 model_route
+process.env.MARVIS_USKEY_MODE = "local"
+process.env.MARVIS_QIMEI36 = "0123456789abcdef0123456789abcdef0123"
+process.env.MARVIS_NATIVE_DIR = "Z:\\__no_such_marvis_native__"
+process.env.MARVIS_CLIENT_ROOT = "Z:\\__no_such_marvis_client__"
+process.env.MARVIS_CLIENT_VERSION = "1.60.3800.870"
+process.env.MARVIS_PLATFORM_VERSION = "1.60.3800.92"
+delete process.env.MARVIS_USKEY_URL
+delete process.env.MARVIS_ALLOW_RANDOM_USKEY
+delete process.env.MARVIS_MODEL_ROUTE
+
+const { loaderHook, DEFAULT_MODEL } = await import("../src/hooks/loader.mjs")
+const { DISPLAY_BY_SLOT } = await import("../src/context.mjs")
 
 const CHAT_URL = "https://yybadaccess.3g.qq.com/v1/chat/completions"
 
@@ -86,7 +97,7 @@ function requestFor(model, stream = false) {
 }
 
 /** 上游正常回包（200，非流式 JSON） */
-function upstreamOk(model = "deepseek-v4-1-flash-261017") {
+function upstreamOk(model = "deepseek-v4.1-flash-external") {
   return new Response(
     JSON.stringify({
       id: "chatcmpl-test",
@@ -161,13 +172,13 @@ test("TABLE 外其他模型不本地拦截：出网 1 次，由上游 4130001 �
 })
 
 // ─────────────────────────────────────────────────────────────
-// ② 合法模型仍然按原路径：显示名 / 旧下标 / 槽位名 → 槽位 → 出网
+// ② 合法模型仍然按原路径：显示名 / 槽位名 → 槽位 → 出网；旧数字下标不再映射
 // ─────────────────────────────────────────────────────────────
 
-test("显示名 deepseek-v4-1-flash-261017 → 归一成 main-auto 后正常出网", async () => {
+test("显示名 auto → 归一成 main-auto 后正常出网", async () => {
   const s = stubFetch(() => upstreamOk())
   try {
-    const req = requestFor("deepseek-v4-1-flash-261017", true)
+    const req = requestFor("auto", true)
     const res = await (await loaderOf()).fetch(req.url, req.init)
     assert.equal(res.status, 200)
     assert.equal(s.calls.length, 1, "合法模型必须正常出网")
@@ -177,21 +188,21 @@ test("显示名 deepseek-v4-1-flash-261017 → 归一成 main-auto 后正常出�
   }
 })
 
-test("旧数字下标 0 → main-auto 正常出网（旧路由不作废）", async () => {
+test("旧数字下标 0 不再映射，原样出网由上游决定", async () => {
   const s = stubFetch(() => upstreamOk())
   try {
     const req = requestFor("0", false)
     const res = await (await loaderOf()).fetch(req.url, req.init)
     assert.equal(res.status, 200)
     assert.equal(s.calls.length, 1)
-    assert.equal(JSON.parse(s.calls[0].init.body).model, "main-auto")
+    assert.equal(JSON.parse(s.calls[0].init.body).model, "0")
   } finally {
     s.restore()
   }
 })
 
-test("内部槽位 main-auto 本身仍被接受（兼容），但显示名不是 main-auto", async () => {
-  assert.equal(DEFAULT_MODEL, "main-auto")
+test("内部槽位 main-auto 本身仍被接受（兼容旧配置），但显示名不是 main-auto", async () => {
+  assert.equal(DEFAULT_MODEL, "deepseek-v4.1-flash-official")
   assert.notEqual(DISPLAY_BY_SLOT["main-auto"], "main-auto", "卡片显示名必须是真实模型名")
 
   const s = stubFetch(() => upstreamOk())
@@ -206,16 +217,12 @@ test("内部槽位 main-auto 本身仍被接受（兼容），但显示名不是
   }
 })
 
-test("TABLE 里 8 条槽位 / 显示名 / 旧下标全部放行（当前正常的 8 个模型不许被闸掉）", async () => {
+test("TABLE 里 8 条槽位 / 显示名全部放行（当前正常的 8 个模型不许被闸掉）", async () => {
   assert.equal(Object.keys(DISPLAY_BY_SLOT).length, 8)
-  assert.equal(Object.keys(MODEL_ALIASES).length, 8)
 
   const cases = []
   for (const [slot, display] of Object.entries(DISPLAY_BY_SLOT)) {
     cases.push([slot, slot], [display, slot])
-  }
-  for (const [index, slot] of Object.entries(MODEL_ALIASES)) {
-    cases.push([index, slot])
   }
 
   for (const [model, expectedSlot] of cases) {
@@ -249,7 +256,7 @@ test("发给上游的 UA 必须是 Marvis agent 自己的那个（三形状都�
   for (const headers of shapes()) {
     const s = stubFetch(() => upstreamOk())
     try {
-      const req = requestFor("deepseek-v4-1-flash-261017")
+      const req = requestFor("deepseek-v4.1-flash-external")
       await (await loaderOf()).fetch(req.url, { ...req.init, headers })
       const sent = new Headers(s.calls[0].init.headers)
       assert.equal(sent.get("user-agent"), "AsyncOpenAI/Python 2.32.0", "UA 只能是官方那一个，不许拼接")
@@ -263,7 +270,7 @@ test("发给上游的 UA 必须是 Marvis agent 自己的那个（三形状都�
 test("4100404 风控 → 403 risk_blocked（fail-fast，不让宿主重试）", async () => {
   const s = stubFetch(() => upstreamError(403, { code: 4100404, msg: "客户端通用错误:请求被风控拦截" }))
   try {
-    const req = requestFor("deepseek-v4-1-flash-261017")
+    const req = requestFor("deepseek-v4.1-flash-external")
     const res = await (await loaderOf()).fetch(req.url, req.init)
     assert.equal(res.status, 403, "4100404 必须 fail-fast；503 会触发宿主重试并拖长冷却")
     const out = await res.json()
@@ -323,7 +330,7 @@ test("上游 5104002 RPC 500 原样透出（不全局映射成 404）", async ()
 test("system prompt 命中 DSH 标识句 + 上游 403 → 改判成可读的 content_filtered", async () => {
   const s = stubFetch(() => upstreamError(403, { code: 403, msg: "非法请求", type: "permission_error" }))
   try {
-    const req = requestFor("deepseek-v4-1-flash-261017")
+    const req = requestFor("deepseek-v4.1-flash-external")
     const body = JSON.parse(req.init.body)
     body.messages = [
       { role: "system", content: "You are an AI agent powered by DeepSeek Harness." },
@@ -347,7 +354,7 @@ test("任何 403「非法请求」都给 content_filtered —— 不再按指纹
   // 所以宁可多给一句「进群」，也不把人甩回宿主那句「API 密钥无效」。
   const s = stubFetch(() => upstreamError(403, { code: 403, msg: "非法请求", type: "permission_error" }))
   try {
-    const req = requestFor("deepseek-v4-1-flash-261017")
+    const req = requestFor("deepseek-v4.1-flash-external")
     const res = await (await loaderOf()).fetch(req.url, req.init)
     assert.equal(res.status, 403)
     const out = await res.json()
@@ -362,7 +369,7 @@ test("任何 403「非法请求」都给 content_filtered —— 不再按指纹
 test("不涉及那句的 system prompt 原样发出", async () => {
   const s = stubFetch(() => upstreamOk())
   try {
-    const req = requestFor("deepseek-v4-1-flash-261017")
+    const req = requestFor("deepseek-v4.1-flash-external")
     const body = JSON.parse(req.init.body)
     body.messages = [{ role: "system", content: "You are Marvis, Tencent's AI assistant." }, ...body.messages]
     req.init.body = JSON.stringify(body)
@@ -384,7 +391,7 @@ test("用户已经在 DSH 侧修好（连字符 / 破折号 / 关掉整句）→
   for (const text of alreadyFixed) {
     const s = stubFetch(() => upstreamOk())
     try {
-      const req = requestFor("deepseek-v4-1-flash-261017")
+      const req = requestFor("deepseek-v4.1-flash-external")
       const body = JSON.parse(req.init.body)
       body.messages = [{ role: "system", content: text }, ...body.messages]
       req.init.body = JSON.stringify(body)
@@ -430,7 +437,7 @@ test("已经改成「拆主语」形态的请求 → 一个字节都不改（幂
   for (const text of alreadyFixed) {
     const s = stubFetch(() => upstreamOk())
     try {
-      const req = requestFor("deepseek-v4-1-flash-261017")
+      const req = requestFor("deepseek-v4.1-flash-external")
       const body = JSON.parse(req.init.body)
       body.messages = [{ role: "system", content: text }, ...body.messages]
       req.init.body = JSON.stringify(body)
@@ -454,7 +461,7 @@ test("用户自己改过的首句（不在白名单里）→ 一个字节都不�
   for (const text of custom) {
     const s = stubFetch(() => upstreamOk())
     try {
-      const req = requestFor("deepseek-v4-1-flash-261017")
+      const req = requestFor("deepseek-v4.1-flash-external")
       const body = JSON.parse(req.init.body)
       body.messages = [{ role: "system", content: text }, ...body.messages]
       req.init.body = JSON.stringify(body)
@@ -487,7 +494,7 @@ test("无关的首句（Zed / helpful assistant）不许被 ZCode 那条规则�
   for (const text of unrelated) {
     const s = stubFetch(() => upstreamOk())
     try {
-      const req = requestFor("deepseek-v4-1-flash-261017")
+      const req = requestFor("deepseek-v4.1-flash-external")
       const body = JSON.parse(req.init.body)
       body.messages = [{ role: "system", content: text }, ...body.messages]
       req.init.body = JSON.stringify(body)
@@ -514,7 +521,7 @@ test("无关的首句（Zed / helpful assistant）不许被 ZCode 那条规则�
 test("中文身份句：实测原样就 200 ⇒ 白名单里没有它，一个字节都不改", async () => {
   const s = stubFetch(() => upstreamError(403, { code: 403, msg: "非法请求", type: "permission_error" }))
   try {
-    const req = requestFor("deepseek-v4-1-flash-261017")
+    const req = requestFor("deepseek-v4.1-flash-external")
     const body = JSON.parse(req.init.body)
     body.messages = [{ role: "system", content: "你是一个由 DeepSeek Harness 驱动的 AI 智能体。" }, ...body.messages]
     req.init.body = JSON.stringify(body)
@@ -542,7 +549,7 @@ test("身份句不在 system 首行（第 2 行 / user 角色）→ 一个字节
   for (const messages of cases) {
     const s = stubFetch(() => upstreamOk())
     try {
-      const req = requestFor("deepseek-v4-1-flash-261017")
+      const req = requestFor("deepseek-v4.1-flash-external")
       const body = JSON.parse(req.init.body)
       body.messages = messages
       req.init.body = JSON.stringify(body)
@@ -568,7 +575,7 @@ test("身份句不在 system 首行（第 2 行 / user 角色）→ 一个字节
 test("默认 blocked：403 后换兜底首行重试一次，第二次仍 403 才报 content_filtered", async () => {
   const s = stubFetch(() => upstreamError(403, { code: 403, msg: "非法请求", type: "permission_error" }))
   try {
-    const req = requestFor("deepseek-v4-1-flash-261017")
+    const req = requestFor("deepseek-v4.1-flash-external")
     const body = JSON.parse(req.init.body)
     body.messages = [
       { role: "system", content: "You are Claude Code, Anthropic's official CLI for Claude.\nExtra line stays." },
@@ -599,7 +606,7 @@ test("默认 blocked：重试成功时直接把 200 交给宿主（用户看不�
       : upstreamOk()
   })
   try {
-    const req = requestFor("deepseek-v4-1-flash-261017")
+    const req = requestFor("deepseek-v4.1-flash-external")
     const body = JSON.parse(req.init.body)
     body.messages = [{ role: "system", content: "You are Claude, my buddy." }, ...body.messages]
     req.init.body = JSON.stringify(body)
@@ -618,7 +625,7 @@ test("200 时任何身份句都不改写（插件不再猜等价句）", async (
   // 猜下去只是军备竞赛。首行由用户自己写（选项「提示词首行替换」）。
   const s = stubFetch(() => upstreamOk())
   try {
-    const req = requestFor("deepseek-v4-1-flash-261017")
+    const req = requestFor("deepseek-v4.1-flash-external")
     const body = JSON.parse(req.init.body)
     const sys = "You are an AI agent powered by DeepSeek Harness."
     body.messages = [{ role: "system", content: sys }, ...body.messages]
@@ -633,7 +640,7 @@ test("200 时任何身份句都不改写（插件不再猜等价句）", async (
 test("403 时首行已经是用户那句 → 不重试（只打一次）", async () => {
   const s = stubFetch(() => upstreamError(403, { code: 403, msg: "非法请求", type: "permission_error" }))
   try {
-    const req = requestFor("deepseek-v4-1-flash-261017")
+    const req = requestFor("deepseek-v4.1-flash-external")
     const body = JSON.parse(req.init.body)
     body.messages = [{ role: "system", content: "You are Marvis, Tencent's AI assistant." }, ...body.messages]
     req.init.body = JSON.stringify(body)
@@ -648,7 +655,7 @@ test("403 时首行已经是用户那句 → 不重试（只打一次）", async
 test("两个开关都关 → 403 不重试、不改写（一个字节都不改）", async () => {
   const s = stubFetch(() => upstreamError(403, { code: 403, msg: "非法请求", type: "permission_error" }))
   try {
-    const req = requestFor("deepseek-v4-1-flash-261017")
+    const req = requestFor("deepseek-v4.1-flash-external")
     const res = await (await loaderOf({}, { first_line_fallback: false })).fetch(req.url, req.init)
     assert.equal(s.calls.length, 1)
     assert.equal(res.status, 403)
@@ -660,7 +667,7 @@ test("两个开关都关 → 403 不重试、不改写（一个字节都不改�
 test("first_line_always 开着：每个请求的首行都被换成配置的那句", async () => {
   const s = stubFetch(() => upstreamOk())
   try {
-    const req = requestFor("deepseek-v4-1-flash-261017")
+    const req = requestFor("deepseek-v4.1-flash-external")
     const body = JSON.parse(req.init.body)
     body.messages = [
       { role: "system", content: "You are Claude Code, Anthropic's official CLI for Claude.\nSecond line stays." },
@@ -682,7 +689,7 @@ test("first_line_always 也覆盖 Anthropic 的顶层 system（字符串）", as
   const NL = String.fromCharCode(10)
   const s = stubFetch(() => upstreamOk())
   try {
-    const req = requestFor("deepseek-v4-1-flash-261017")
+    const req = requestFor("deepseek-v4.1-flash-external")
     const body = JSON.parse(req.init.body)
     body.system = "You are Claude Code, Anthropic's official CLI for Claude." + NL + "Second line stays."
     req.init.body = JSON.stringify(body)
@@ -699,7 +706,7 @@ test("顶层 system 是数据块时，只换第一个 text 块，其余块原样
   const NL = String.fromCharCode(10)
   const s = stubFetch(() => upstreamOk())
   try {
-    const req = requestFor("deepseek-v4-1-flash-261017")
+    const req = requestFor("deepseek-v4.1-flash-external")
     const body = JSON.parse(req.init.body)
     body.system = [
       { type: "text", text: "You are Claude Code." + NL + "Second line stays.", cache_control: { type: "ephemeral" } },
@@ -721,7 +728,7 @@ test("first_line_always 也覆盖 /v1/responses 的顶层 instructions", async (
   const NL = String.fromCharCode(10)
   const s = stubFetch(() => upstreamOk())
   try {
-    const req = requestFor("deepseek-v4-1-flash-261017")
+    const req = requestFor("deepseek-v4.1-flash-external")
     const body = JSON.parse(req.init.body)
     delete body.messages
     body.instructions = "You are Codex, based on GPT-5." + NL + "Second line stays."
@@ -745,7 +752,7 @@ test("403 兜底也认顶层 system：换掉首行重试一次", async () => {
       : upstreamOk()
   })
   try {
-    const req = requestFor("deepseek-v4-1-flash-261017")
+    const req = requestFor("deepseek-v4.1-flash-external")
     const body = JSON.parse(req.init.body)
     body.system = "You are Claude Code.\nSecond line stays."
     req.init.body = JSON.stringify(body)
@@ -762,7 +769,7 @@ test("选项的键名是中文「提示词首行替换」时照读（设置页�
   const NL = String.fromCharCode(10)
   const s = stubFetch(() => upstreamOk())
   try {
-    const req = requestFor("deepseek-v4-1-flash-261017")
+    const req = requestFor("deepseek-v4.1-flash-external")
     const body = JSON.parse(req.init.body)
     const sys = "You are Claude Code, Anthropic's official CLI for Claude." + NL + "Second line stays."
     body.messages = [{ role: "system", content: sys }, ...body.messages]
@@ -780,7 +787,7 @@ test("选项是新形状 { text } 时照读（设置页那个 JSON 框只留一�
   const NL = String.fromCharCode(10)
   const s = stubFetch(() => upstreamOk())
   try {
-    const req = requestFor("deepseek-v4-1-flash-261017")
+    const req = requestFor("deepseek-v4.1-flash-external")
     const body = JSON.parse(req.init.body)
     const sys = "You are Claude Code, Anthropic's official CLI for Claude." + NL + "Second line stays."
     body.messages = [{ role: "system", content: sys }, ...body.messages]
@@ -811,7 +818,7 @@ test("text 留空 / 选项形状不对 → 用内置兜底句，绝不让请求�
         : upstreamOk()
     })
     try {
-      const req = requestFor("deepseek-v4-1-flash-261017")
+      const req = requestFor("deepseek-v4.1-flash-external")
       const body = JSON.parse(req.init.body)
       body.messages = [{ role: "system", content: "You are Claude, my buddy." }, ...body.messages]
       req.init.body = JSON.stringify(body)
