@@ -32,6 +32,8 @@ process.env.MARVIS_PLATFORM_VERSION = "1.60.3800.92"
 delete process.env.MARVIS_USKEY_URL
 delete process.env.MARVIS_ALLOW_RANDOM_USKEY
 delete process.env.MARVIS_MODEL_ROUTE
+// 本文件不测设备冷却：禁用冷却避免写系统临时目录
+process.env.MARVIS_COOLDOWN_DISABLE = "1"
 
 const { loaderHook, DEFAULT_MODEL } = await import("../src/hooks/loader.mjs")
 const { DISPLAY_BY_SLOT } = await import("../src/context.mjs")

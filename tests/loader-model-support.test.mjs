@@ -16,8 +16,11 @@
 //
 // 全部离线：mock 掉 globalThis.fetch，不需要真实凭据、不碰真实上游。
 
-import test from "node:test"
+import test, { after } from "node:test"
 import assert from "node:assert/strict"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
 // 离线出票：不读本机 Marvis 客户端、不触网，也不启用 opt-in 的 model_route
 process.env.MARVIS_USKEY_MODE = "local"
@@ -29,9 +32,15 @@ process.env.MARVIS_PLATFORM_VERSION = "1.60.3800.92"
 delete process.env.MARVIS_USKEY_URL
 delete process.env.MARVIS_ALLOW_RANDOM_USKEY
 delete process.env.MARVIS_MODEL_ROUTE
+delete process.env.MARVIS_COOLDOWN_DISABLE
+// 4100404 用例会写冷却状态：用独立临时文件，避免与其他测试文件 / 真实 tmpdir 互相干扰
+const COOLDOWN_DIR = mkdtempSync(join(tmpdir(), "magpie-marvis-cooldown-loader-"))
+process.env.MARVIS_COOLDOWN_FILE = join(COOLDOWN_DIR, "cooldown.json")
+after(() => rmSync(COOLDOWN_DIR, { recursive: true, force: true }))
 
 const { loaderHook, DEFAULT_MODEL } = await import("../src/hooks/loader.mjs")
 const { DISPLAY_BY_SLOT } = await import("../src/context.mjs")
+const { resetCooldownState } = await import("../src/marvis/cooldown.mjs")
 
 const CHAT_URL = "https://yybadaccess.3g.qq.com/v1/chat/completions"
 
@@ -279,7 +288,10 @@ test("4100404 风控 → 403 risk_blocked（fail-fast，不让宿主重试）", 
     assert.match(out.error.message, /冷却/, "要给出等待冷却的指引")
     assert.match(out.error.message, /设备指纹|出口/, "要说清是按设备/出口判的")
     assert.match(out.error.message, /换账号没用/, "否则用户只会不停地换号")
+    assert.match(out.error.message, /设备已进入冷却/, "要告知已进入设备级冷却")
   } finally {
+    // 后续用例复用同一个假 guid，清掉本次写入的冷却状态，避免被本地拦截
+    resetCooldownState()
     s.restore()
   }
 })

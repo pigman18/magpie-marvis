@@ -14,6 +14,8 @@ process.env.MARVIS_PLATFORM_VERSION = "1.60.3800.92"
 delete process.env.MARVIS_MODEL_ROUTE
 delete process.env.MARVIS_ALLOW_RANDOM_USKEY
 delete process.env.MARVIS_USKEY_URL
+// 本文件只测路由与请求头，不测设备冷却：禁用冷却避免写系统临时目录 / 受其他测试文件干扰
+process.env.MARVIS_COOLDOWN_DISABLE = "1"
 
 const {
   routeModel,
@@ -182,7 +184,7 @@ test("loader 默认关闭路由：main-auto 只发一次聊天请求，响应头
   const headers = calls[0].init.headers
   assert.equal(headers["Ual-Access-Login-Type"], "6")
   assert.equal(headers["Marvis-Scene"], "agent_chat")
-  assert.equal(headers["Marvis-Model-Level"], "1")
+  assert.equal("Marvis-Model-Level" in headers, false, "默认不发送 Marvis-Model-Level")
   assert.equal(headers["Marvis-Experiment-Id"], undefined)
   assert.ok(
     warnings.some((w) => w.includes("[marvis-served]") && w.includes("actual=deepseek-v4.1-flash-external") && w.includes("level=2") && w.includes("experiment=exp-route")),
@@ -214,7 +216,7 @@ test("loader MARVIS_MODEL_ROUTE=1 + main-auto：先路由再聊天，level/exper
   assert.equal(headers["Marvis-Response-ID"], routeBody.response_id, "路由与聊天共用同一个 response_id")
 })
 
-test("loader 路由失败不阻塞聊天：回落默认 Model-Level=1", async () => {
+test("loader 路由失败不阻塞聊天：回落为不发送 Model-Level", async () => {
   const { res, calls } = await runLoader(
     "main-auto",
     () => jsonResponse({ error: "nope" }, 500),
@@ -223,7 +225,7 @@ test("loader 路由失败不阻塞聊天：回落默认 Model-Level=1", async ()
   assert.equal(res.status, 200)
   assert.equal(calls.length, 2)
   assert.equal(calls[1].url, CHAT_URL)
-  assert.equal(calls[1].init.headers["Marvis-Model-Level"], "1")
+  assert.equal("Marvis-Model-Level" in calls[1].init.headers, false)
   assert.equal(calls[1].init.headers["Marvis-Experiment-Id"], undefined)
 })
 

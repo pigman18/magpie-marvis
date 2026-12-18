@@ -2,7 +2,8 @@
 //
 // 对齐 Marvis 1.60.3800.x 客户端：
 //   scene=agent_chat、busInfo 七段、MarvisExt 11 键（+可选 subScene，在 isIoa 前）、
-//   不含 originOpenID、login-type 恒 6、model-level / experiment-id 进头。
+//   不含 originOpenID、login-type 恒 6；Marvis-Model-Level 默认不发（仅显式给值时带），
+//   Marvis-Experiment-Id 有值才带。
 // 全部离线字符串断言；不加载 native、不发网络请求。
 
 import test from "node:test"
@@ -60,7 +61,7 @@ test("requestIdentity 按固定顺序拼出 7 段 bus_info，scene=agent_chat", 
   assert.match(parts[5], /^nonce=[0-9a-f-]{36}$/)
   assert.match(parts[6], /^originOpenID=o_test$/)
   assert.equal(id.loginType, "6", "聊天请求 login_type 恒 6，不能被账号 loginType 覆盖")
-  assert.equal(id.modelLevel, "1")
+  assert.equal(id.modelLevel, "", "默认不兜底 Model-Level=1")
   assert.equal(id.experimentId, "")
 })
 
@@ -69,7 +70,7 @@ test("llmHeaders 的 Marvis-* 头与 bus_info 使用同一组 id", async () => {
   assert.equal(h["Marvis-AgentTag"], "main")
   assert.equal(h["Marvis-Scene"], "agent_chat")
   assert.equal(h["Ual-Access-Login-Type"], "6", "聊天恒 6，忽略 acct.loginType / opts.loginType")
-  assert.equal(h["Marvis-Model-Level"], "1")
+  assert.equal("Marvis-Model-Level" in h, false, "默认不发送 Marvis-Model-Level")
   assert.equal(h["Marvis-Experiment-Id"], undefined)
   assert.equal(h["Marvis-Protocol-Version"], "1000")
   assert.match(h["Marvis-Conversation-ID"], /^conv_[0-9a-f]{32}$/)
@@ -187,10 +188,19 @@ test("MarvisExt 的环境变量覆盖生效", async () => {
   }
 })
 
-test("Marvis-Model-Level / Marvis-Experiment-Id 从 opts / 环境变量取值，不写死 1", async () => {
+test("Marvis-Model-Level 默认不发；opts / 环境变量给值时发送且保持在 Scene 与 Protocol-Version 之间", async () => {
+  const h0 = await llmHeaders(acct, { model: "main-auto" })
+  assert.equal("Marvis-Model-Level" in h0, false)
+  assert.equal("Marvis-Experiment-Id" in h0, false)
+
   const h1 = await llmHeaders(acct, { model: "main-auto", modelLevel: 2, experimentId: "exp-abc" })
   assert.equal(h1["Marvis-Model-Level"], "2")
   assert.equal(h1["Marvis-Experiment-Id"], "exp-abc")
+  const keys = Object.keys(h1)
+  const sceneIdx = keys.indexOf("Marvis-Scene")
+  const levelIdx = keys.indexOf("Marvis-Model-Level")
+  const protoIdx = keys.indexOf("Marvis-Protocol-Version")
+  assert.ok(sceneIdx >= 0 && levelIdx > sceneIdx && levelIdx < protoIdx, "Model-Level 键顺序位置不变")
 
   const saved = {
     MARVIS_MODEL_LEVEL: process.env.MARVIS_MODEL_LEVEL,
@@ -206,6 +216,9 @@ test("Marvis-Model-Level / Marvis-Experiment-Id 从 opts / 环境变量取值，
     const h3 = await llmHeaders(acct, { model: "main-auto", modelLevel: "4", experimentId: "opt-exp" })
     assert.equal(h3["Marvis-Model-Level"], "4", "opts 优先于环境变量")
     assert.equal(h3["Marvis-Experiment-Id"], "opt-exp")
+
+    const h4 = await llmHeaders(acct, { model: "main-auto", modelLevel: "  " })
+    assert.equal("Marvis-Model-Level" in h4, false, "空白值按不发处理")
   } finally {
     for (const [k, v] of Object.entries(saved)) {
       if (v === undefined) delete process.env[k]

@@ -1,7 +1,7 @@
-// Marvis 上游协议 —— 请求头与签名（0.4.0，对齐 Marvis 1.60.3800.x 客户端）
+// Marvis 上游协议 —— 请求头与签名（0.4.1，对齐 Marvis 1.60.3800.x 客户端）
 //
 // 本文件的请求形状按本机官方客户端 1.60.3800.x 静态字段（pyd）与社区 2026-12-17/18 实测对齐
-// （未做真实抓包；0.4.0 也未向真实上游发请求验证）：
+// （未做真实抓包；0.4.0/0.4.1 也未向真实上游发请求验证）：
 //   · Marvis-Scene = agent_chat；Marvis-AgentTag = main
 //   · Ual-Access-Login-Type 与 uskey 签名的 login_type 在聊天请求恒为 6
 //     （QQ/微信 OAuth 账号 metadata 里的 1/2 只用于 /v3 业务接口）
@@ -12,7 +12,10 @@
 //     **不含** originOpenID（它只在 busInfo 里）
 //   · busInfo 七段，model= 用槽位名（与 body 的 model 一致）；
 //     uskey 按这份 busInfo 现签
-//   · Marvis-Model-Level 不再写死 1：opts.modelLevel → MARVIS_MODEL_LEVEL → 1
+//   · Marvis-Model-Level **默认不发送**：参考 fork（facron2004）2026-12-17 的线格式抓包核对
+//     显示官方请求头里没有此头（非本仓库抓包）；参考实现注释称多发会被判风控，按风险最低处理；
+//     只有显式 opts.modelLevel / MARVIS_MODEL_LEVEL 或 MARVIS_MODEL_ROUTE=1 路由拿到
+//     model_level 时才带上，不再兜底 "1"
 //   · Marvis-Experiment-Id 有值才带：opts.experimentId → MARVIS_EXPERIMENT_ID
 //   · UA 用 Marvis agent 自己的 AsyncOpenAI/Python 2.32.0
 //
@@ -107,8 +110,9 @@ export function requestIdentity(acct, opts = {}) {
   const rawSubScene = opts.subScene !== undefined ? opts.subScene : process.env.MARVIS_SUB_SCENE
   const subScene = rawSubScene == null ? "" : String(rawSubScene).trim()
 
+  // 默认不发送 Marvis-Model-Level：只有显式 opts.modelLevel / MARVIS_MODEL_LEVEL 给值时才非空
   const rawLevel = opts.modelLevel !== undefined ? opts.modelLevel : process.env.MARVIS_MODEL_LEVEL
-  const modelLevel = rawLevel == null || String(rawLevel).trim() === "" ? "1" : String(rawLevel).trim()
+  const modelLevel = rawLevel == null ? "" : String(rawLevel).trim()
   const rawExperiment =
     opts.experimentId !== undefined ? opts.experimentId : process.env.MARVIS_EXPERIMENT_ID
   const experimentId = rawExperiment == null ? "" : String(rawExperiment).trim()
@@ -210,7 +214,9 @@ export async function llmHeaders(acct, opts = {}) {
     "Marvis-Conversation-ID": identity.conversationId,
     "Marvis-Response-ID": identity.responseId,
     "Marvis-Scene": identity.scene,
-    "Marvis-Model-Level": identity.modelLevel,
+    // 仅显式给值（opts / MARVIS_MODEL_LEVEL / 路由结果）时才发送；保持原键序位置：
+    // 在 Marvis-Scene 之后、Marvis-Protocol-Version 之前。
+    ...(identity.modelLevel ? { "Marvis-Model-Level": identity.modelLevel } : {}),
     "Marvis-Protocol-Version": "1000",
     "X-Device-GUID": acct.guid ?? "",
     "Ual-Access-MarvisExt": ext,

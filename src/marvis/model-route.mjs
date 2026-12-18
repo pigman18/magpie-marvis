@@ -1,7 +1,8 @@
 // 可选：`/v3/marvis_model_route`（ModelRouteService）
 //
 // 官方客户端在 `main-auto` 每轮生成前会先问一次路由服务，拿到 `model_level` 与
-// `experiment_id` 后再写入聊天请求头 `Marvis-Model-Level` / `Marvis-Experiment-Id`。
+// `experiment_id`；有值时才会写入聊天请求头 `Marvis-Model-Level` / `Marvis-Experiment-Id`
+// （0.4.1 起默认不发送 `Marvis-Model-Level`，不再兜底 "1"；两个字段都没拿到则都不带）。
 //
 // ⚠ 本模块默认关闭：只有 `MARVIS_MODEL_ROUTE=1` 且模型为 `main-auto` 时 loader 才会调用。
 //   请求 schema（response_id / agent_tag / model / messages）来自本地 pyd 静态线索，
