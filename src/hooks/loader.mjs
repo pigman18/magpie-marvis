@@ -10,19 +10,11 @@
 //   会从 403 风控变成 401 登录态过期。那套只用于 /v3/*。
 
 import { BASE_V1, DEFAULT_MODEL, DISPLAY_BY_SLOT, PROVIDER, canonicalModelId, isUnavailableModel, FIRST_LINE_OPTION_KEY } from "../context.mjs"
-import { llmHeaders } from "../marvis/protocol.mjs"
+import { llmHeaders, newResponseId } from "../marvis/protocol.mjs"
+import { parseServedMeta, hasServedMeta, formatServedMeta } from "../marvis/served.mjs"
+import { modelRouteEnabled, routeModel } from "../marvis/model-route.mjs"
 import { normalizeTools } from "../marvis/tool-schema.mjs"
 import { InvalidImageError, normalizeMessages } from "../marvis/images.mjs"
-import {
-  VisionRiskError,
-  bridgeImages,
-  hasImageParts,
-  headerValue,
-  isCaptionRequest,
-  isNativeVisionSlot,
-  isTextOnlySlot,
-  selectedVisionModel,
-} from "../marvis/vision-bridge.mjs"
 
 /**
  * 上游说「模型不行」的信号 —— 只收**模型级**的，映射成 404（搁置这个模型，不打死账号）。
@@ -393,9 +385,6 @@ export function loaderHook(input, options = {}) {
             "X-Magpie-Sign-In": "expired",
           })
         }
-        // 非 Marvis 视觉模型走本地网关时，优先复用调用方自己的鉴权头
-        const incomingAuth = headerValue(init?.headers, ["authorization", "x-api-key"])
-
         /**
          * 发一次上游请求。**每次都重新签 uskey** —— 它是一次性的：
          * 403 兜底重试若复用上一次的 uskey，会直接撞风控（`risk_blocked`），
@@ -407,6 +396,7 @@ export function loaderHook(input, options = {}) {
             // uskey 必须与本次请求上下文（conv/resp/scene/model/nonce/openid）绑定。
             // 每次真正发请求都重新生成一套 identity；403 兜底重试也会走这里，所以不会复用旧票。
             let payloadModel = DEFAULT_MODEL
+            let payloadMessages = []
             try {
               const payloadText =
                 typeof payload === "string"
@@ -416,14 +406,32 @@ export function loaderHook(input, options = {}) {
                     : String(payload ?? "")
               const parsed = JSON.parse(payloadText)
               payloadModel = canonicalModelId(parsed?.model) || DEFAULT_MODEL
+              payloadMessages = Array.isArray(parsed?.messages) ? parsed.messages : []
             } catch {
               /* 不是 JSON 就用默认槽位，交给上游判 */
             }
+
+            // 可选模型路由（默认关闭）：仅 MARVIS_MODEL_ROUTE=1 且 main-auto 时先问
+            // /v3/marvis_model_route，把 model_level / experiment_id 透传到聊天请求头。
+            // 失败/超时返回 null，不阻塞；未对真实上游验证。
+            let responseId = ""
+            let routeMeta = null
+            if (modelRouteEnabled() && payloadModel === "main-auto") {
+              responseId = newResponseId()
+              routeMeta = await routeModel(creds, {
+                model: payloadModel,
+                messages: payloadMessages,
+                agentTag: process.env.MARVIS_AGENT_TAG || "main",
+                responseId,
+              })
+            }
+
             headers = await llmHeaders(creds, {
               // 槽位名写进 busInfo.model；请求体里的 model 与此一致
               model: payloadModel,
-              // 账号自己的登录类型（客户端登录态是 6；QQ/微信 OAuth 是 1/2）
-              loginType: creds.loginType || "6",
+              ...(responseId ? { responseId } : {}),
+              ...(routeMeta?.modelLevel ? { modelLevel: routeMeta.modelLevel } : {}),
+              ...(routeMeta?.experimentId ? { experimentId: routeMeta.experimentId } : {}),
             })
           } catch (err) {
             throw new HeaderUnavailable(err?.message ?? String(err))
@@ -458,7 +466,17 @@ export function loaderHook(input, options = {}) {
             delete merged["content-encoding"]
             delete merged["Content-Encoding"]
           }
-          return fetch(url, { ...init, body: payload, headers: merged })
+          const res = await fetch(url, { ...init, body: payload, headers: merged })
+          // 只读模型元信息响应头（不读业务流、不打印凭据头）；MARVIS_LOG_SERVED=0 可关闭日志
+          try {
+            const meta = parseServedMeta(res?.headers)
+            if (hasServedMeta(meta) && process.env.MARVIS_LOG_SERVED !== "0") {
+              console.warn(`[marvis-served] ${formatServedMeta(meta)}`)
+            }
+          } catch {
+            /* 观测失败不影响响应 */
+          }
+          return res
         }
 
         /** 上游给流式响应时带的是 text/plain，但 body 是标准 SSE —— 归一化 content-type */
@@ -487,8 +505,8 @@ export function loaderHook(input, options = {}) {
           }
         }
 
-        // ⚠ 旧路由里模型 ID 是数组下标 `"0"…"7"`，上游只认槽位名。
-        //   在这里做一次归一，旧路由不改配置也能继续用。
+        // 把当前显示名（如 auto / HY-Vision-2.0-instruct）归一成上游槽位名；
+        // 0.4.0 不再支持旧数字下标或旧显示名别名。
         let body = init?.body
         /** 改写前的原始请求体 —— 403 诊断要靠它判断上游拦的是哪句身份声明（body 可能已被改写） */
         const originalBody = typeof body === "string" ? body : ""
@@ -542,44 +560,8 @@ export function loaderHook(input, options = {}) {
                 throw err
               }
 
-              // 视觉桥接：纯文本主模型 + 图片 → 先让视觉模型转成文字
-              const visionModel = selectedVisionModel(options)
-              const mainSlot = canonicalModelId(json.model)
-              if (!isNativeVisionSlot(mainSlot) && hasImageParts(json.messages)) {
-                if (!visionModel) {
-                  if (isTextOnlySlot(mainSlot)) {
-                    return errorResponse(
-                      400,
-                      "vision_model_required",
-                      "当前模型不支持图片。请在供应商卡片的「视觉模型」里选一个视觉模型，或改选原生视觉模型。",
-                    )
-                  }
-                } else if (!isCaptionRequest(init?.headers, json)) {
-                  try {
-                    const bridged = await bridgeImages({
-                      messages: json.messages,
-                      modelId: visionModel,
-                      account: creds,
-                      incomingAuth,
-                      gatewayBase: process.env.MAGPIE_GATEWAY_URL,
-                      signal: init?.signal,
-                    })
-                    if (bridged.messages !== json.messages) {
-                      json.messages = bridged.messages
-                      changed = true
-                    }
-                  } catch (err) {
-                    if (err instanceof VisionRiskError) {
-                      return errorResponse(403, "risk_blocked", err.message)
-                    }
-                    return errorResponse(
-                      400,
-                      "vision_bridge_failed",
-                      `视觉桥接失败：${err?.message ?? err}`,
-                    )
-                  }
-                }
-              }
+              // 视觉桥接已移除：图片只做格式归一（URL/base64/Anthropic → data URI），
+              // 由上游模型自行决定是否支持；不支持图片的槽位（如 volcengine）不会本地改写。
               // mode=always：用户明确要求「每个请求都换成我填的那句」
               if (firstLine.mode === "always") {
                 const forced = withFirstLineInBody(json, firstLine.text)
@@ -632,7 +614,7 @@ export function loaderHook(input, options = {}) {
             403,
             "risk_blocked",
             "上游风控拦截（4100404）：这是 Marvis 按设备指纹 / 出口 / 账号累计判定的风控，"
-              + "不是登录失效，也不是密钥错。插件已按 single 实测形状出票；本次是 fail-fast，"
+              + "不是登录失效，也不是密钥错。插件已按 0.4.0 当前协议形状（agent_chat / 本地或原生 uskey）出票；本次是 fail-fast，"
               + "不会自动重试——官方客户端遇到 4100404 也是直接终止，重试只会拖长冷却。"
               + "请先停用并等待冷却（数分钟到数小时，严重时 1–3 天），先在官方客户端确认恢复，"
               + "再只发一次 main-auto。换账号没用，换 IP、换 UA 也无效。"

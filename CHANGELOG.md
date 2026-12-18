@@ -3,6 +3,52 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 格式与规矩见 [UPDATING.md](./UPDATING.md)。
 
+## 0.4.0 — 2026-12-19
+
+**升级（全新 0.4.0 实现：官方槽位优先 + 最新 Marvis 客户端要求 + 纯 JS 本地 uskey + 新请求形状）**
+
+- **前置要求**：必须安装最新版腾讯 Marvis 客户端（2026-12-19 验证 `1.60.3800.92` /
+  Agent `1.60.3800.870` / Host `1.60.3800.89`）；客户端静默升级后插件自动重读当前版本和路径。
+- **模型表重写为 8 槽位**（`src/context.mjs`）：
+  `deepseek-v4.1-flash-official`（**默认模型 / 优先派遣**，列表首位）、
+  `deepseek-v4.1-flash-external`、`main-auto`（显示名 `auto`，动态路由）、
+  `deepseek-v4-flash-volcengine`、`hy4`、`hy4-flash`、`hunyuan-turbos-vision`
+  （`HY-Vision-2.0-instruct`）、`venus-vision-llm`（`qwen3-vision`）。
+  删除旧 Claude / GPT / Kimi / GLM / qwen-finetune / hy3-preview-agent、旧数字下标和
+  旧显示名别名；`kimi-k2.5` 仍本地拦截。
+- **图片能力按 2026-12-19 实测**：
+  - 原生支持：`deepseek-v4.1-flash-official`、`deepseek-v4.1-flash-external`、`hy4`、
+    `hy4-flash`、`HY-Vision-2.0-instruct`、`qwen3-vision`
+  - 不支持图片：`deepseek-v4-flash-volcengine`、`main-auto`（动态路由不保证原生识图）；插件已移除视觉桥接
+  - 直连 Marvis 上游实测：official/external 准确识别测试图 `VISION-7F3A-92`；
+    volcengine 直连 300s 超时，且上游收到的是 `<image_base64>` 截断文本占位、无法识图。
+- **纯 JS 本地 uskey（默认）**：新增 `src/marvis/local-uskey.mjs`（MiraiHub MIT 算法，
+  见 [THIRD-PARTY.md](./THIRD-PARTY.md)）；`MARVIS_USKEY_MODE=local|native`，默认 `local`，
+  保留 native Beacon 与 `MARVIS_USKEY_URL`；缺 36 位 hex qimei36 时显式报错，不静默随机。
+- **请求形状更新**（`src/marvis/protocol.mjs`）：`Marvis-Scene: agent_chat`、`agentTag=main`、
+  `reqScene=0`、`taskType=user`、`clientPlatform=Windows`、`isIoa=false`；聊天请求
+  `Ual-Access-Login-Type` 与签名 `login_type` 恒为 `6`；`MarvisExt` 按
+  `qimei36, osVersion, guid, uskey, nonce, reqScene, taskType, clientVersion,
+  clientPlatform, clientPlatformVersion, [subScene], isIoa` 紧凑输出，不含 `originOpenID`
+  （只保留在 `busInfo`）；默认版本 `1.60.3800.870` / `1.60.3800.92` / `Windows-10-10.0.26200`。
+  `Marvis-Model-Level` / `Marvis-Experiment-Id` 可配置。
+- **移除视觉桥接**：删除 `src/marvis/vision-bridge.mjs`、`src/vision-models.mjs`、
+  「视觉模型」面板（`panel/vision.*`）与相关选项/环境变量（`MARVIS_VISION_*`、
+  `MAGPIE_GATEWAY_URL` 仅用于桥接的部分）。图片只做输入格式归一（URL / base64 /
+  Anthropic image → data URI），由上游模型自行决定是否支持；不再自动调用其他视觉模型。
+- **响应头观测**：`src/marvis/served.mjs` 解析 `Marvis-Actual-Model` / `Marvis-Model-Level` /
+  `Marvis-Routed-Model` / `Marvis-Routed` / `Marvis-Experiment-Id`；loader 可选打印
+  `[marvis-served]`（`MARVIS_LOG_SERVED=0` 关闭）；`scripts/probe-served-model.mjs` 优先读响应头。
+- **可选 model_route（默认关闭，未对真实上游验证）**：新增 `src/marvis/model-route.mjs`；
+  仅 `MARVIS_MODEL_ROUTE=1` 且 `main-auto` 时请求 `/v3/marvis_model_route`，失败/超时返回 null；
+  仅 mock 单测，请勿默认开启。
+- **文档与指纹工具**：README / FIX-4100404 重写为全新插件说明并声明最新客户端要求；
+  加入 `scripts/modelprint-*` 与 `scripts/modelprint/`（unclecode/modelprint 0.8.0，MIT），
+  2026-12-19 指纹与直连读图结果记录在
+  [scripts/modelprint-fingerprint-method.md](./scripts/modelprint-fingerprint-method.md) 9.3。
+- **测试**：226 tests / 222 pass / 4 skipped（e2e-live 需凭据）；含协议形状、固定向量 uskey、
+  模型表、响应头解析、model_route mock 单测。
+
 ## 0.3.1 — 2026-12-10
 
 **改（视觉模型面板显示真实 provider）**

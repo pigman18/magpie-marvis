@@ -1,17 +1,20 @@
 // 设备指纹 —— uskey 与 qimei36
 //
-// 2026-11-17 之后，/v1/chat/completions 会校验 MarvisExt.uskey 是否由官方
-// Beacon SDK 按**本次请求的 busInfo** 现算；随机串必 4100404。
+// 0.4.0 起默认走纯 JS 本地签名（src/marvis/local-uskey.mjs，504 字符），只需要
+// qimei36 + 本次请求的 busInfo，不再依赖每次请求调用官方 Beacon SDK：
+//   · MARVIS_USKEY_MODE=local（默认）：本地签名；qimei36 缺失/格式不对直接报错，
+//     不会静默退回随机串。
+//   · MARVIS_USKEY_MODE=native：保留官方 Beacon SDK 四件套现签：
+//       <安装目录>\Application\<版本>\win32-native\
+//       优先级：MARVIS_NATIVE_DIR → MARVIS_CLIENT_ROOT → 插件 native/ → 注册表/常见路径
+//       init(appKey, appVersion) + getUskey("marvis", busInfo)
+//   · MARVIS_USKEY_URL 外部出票服务：两种模式的兜底（Docker / 无本机客户端场景）
+//   · MARVIS_ALLOW_RANDOM_USKEY=1：开发兜底随机串（正式环境会被 4100404 拦截）
 //
-// 实现逐行对齐 magpie-marvis-single 0.1.0（2026-12 实测可用）：
-//   · native 四件套随 Marvis 客户端安装：<安装目录>\Application\<版本>\win32-native\
-//   · 优先级：MARVIS_NATIVE_DIR → 插件 native/ → 自动扫描安装目录（取版本最高）
-//   · init(appKey, appVersion) + getUskey("marvis", busInfo) —— 官方签名
-//   · qimei36 从客户端数据/日志里抠真值；clientVersion 也从日志读
-//
-// 额外保留（不影响 Windows 主路径）：
-//   · MARVIS_USKEY_URL 外部出票服务（Docker / 无 native 的场景）
-//   · MARVIS_ALLOW_RANDOM_USKEY=1 时的开发兜底（正式环境会 4100404，默认关闭）
+// 版本默认值对齐 Marvis 1.60.3800.x 客户端：
+//   · clientVersion（Agent）：1.60.3800.870 —— MARVIS_CLIENT_VERSION → 日志 → 默认
+//   · clientPlatformVersion（应用）：1.60.3800.92 —— MARVIS_PLATFORM_VERSION → 安装目录 → 默认
+//   · osVersion：Windows-10-10.0.26200 —— MARVIS_OS_VERSION → 默认
 
 import { randomBytes } from "node:crypto"
 import { execFileSync } from "node:child_process"
@@ -19,6 +22,7 @@ import { createRequire } from "node:module"
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { mintUskey } from "./local-uskey.mjs"
 
 const require = createRequire(import.meta.url)
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -34,6 +38,11 @@ const APP_KEY = process.env.MARVIS_QIMEI_APPKEY || "0WIN06Y06DKV1IUQ"
 
 /** 旧版随机兜底的字节长度；只在开发兜底时使用 */
 export const USKEY_BYTES = 376
+
+/** 0.4.0 默认版本（本机客户端 1.60.3800.x 实测来源） */
+export const DEFAULT_AGENT_VERSION = "1.60.3800.870"
+export const DEFAULT_PLATFORM_VERSION = "1.60.3800.92"
+export const DEFAULT_OS_VERSION = "Windows-10-10.0.26200"
 
 const CLIENT_ROOTS = [
   "D:\\Code\\Editer\\Marvis",
@@ -195,6 +204,16 @@ function warn(message) {
   }
 }
 
+/** 当前 uskey 模式：仅 `native` 走 Beacon SDK，其余一律 local */
+export function uskeyMode() {
+  const raw = String(process.env.MARVIS_USKEY_MODE || "local").trim().toLowerCase()
+  return raw === "native" ? "native" : "local"
+}
+
+function allowRandomUskey() {
+  return process.env.MARVIS_ALLOW_RANDOM_USKEY === "1"
+}
+
 /**
  * 加载官方 Beacon SDK。
  *
@@ -281,8 +300,10 @@ async function externalUskey(common, busInfo) {
   }
 }
 
+const LOCAL_QIMEI_RX = /^[0-9a-f]{36}$/i
+
 /**
- * 按请求上下文出票（single 的主路径）。
+ * 按请求上下文出票。
  *
  * @param {string} busInfo
  * @param {string} appVersion
@@ -297,6 +318,39 @@ export async function getUskey(busInfo, appVersion, account = {}) {
     login_openid: String(account.login_openid ?? ""),
     login_type: String(account.login_type ?? "6"),
   }
+
+  if (uskeyMode() === "local") {
+    const qimei = qimei36Of()
+    let localError = ""
+    if (LOCAL_QIMEI_RX.test(qimei)) {
+      try {
+        return mintUskey(qimei, busInfo)
+      } catch (err) {
+        localError = `本地签名失败：${err?.message ?? err}`
+      }
+    } else if (qimei) {
+      localError = `qimei36 必须是 36 位 hex（当前 ${qimei.length} 位）`
+    } else {
+      localError = "缺少 qimei36"
+    }
+
+    // 显式配置了外部出票服务时仍允许兜底（Docker / 本机无 qimei 的场景）
+    const external = await externalUskey(common, busInfo)
+    if (external) return external
+
+    if (allowRandomUskey()) {
+      warn(`${localError}，使用随机 uskey（MARVIS_ALLOW_RANDOM_USKEY=1 仅开发兜底）；上游会 4100404。`)
+      return randomUskey()
+    }
+
+    throw new Error(
+      `Marvis 设备指纹出票失败（MARVIS_USKEY_MODE=local）：${localError}。` +
+        `请设置 MARVIS_QIMEI36（36 位 hex）或把 qimei36 放到 native/qimei36.txt；` +
+        `Docker 场景可设置 MARVIS_USKEY_URL；或设置 MARVIS_USKEY_MODE=native 使用 Beacon SDK。`,
+    )
+  }
+
+  // native 模式：官方 Beacon SDK → 外部出票 → 开发兜底
   const mod = loadBeacon(appVersion)
   if (mod && typeof mod.getUskey === "function") {
     try {
@@ -311,15 +365,15 @@ export async function getUskey(busInfo, appVersion, account = {}) {
   const external = await externalUskey(common, busInfo)
   if (external) return external
 
-  if (process.env.MARVIS_ALLOW_RANDOM_USKEY === "1") {
+  if (allowRandomUskey()) {
     warn(`没有可用的 Beacon 出票（${beaconError || "native 不可用"}），使用随机 uskey；上游会 4100404。`)
-    return localUskey()
+    return randomUskey()
   }
 
   throw new Error(
     `Marvis 设备指纹出票失败：${beaconError || "Beacon 不可用"}。` +
       `请确认本机装过 Marvis 客户端并登录过（或设置 MARVIS_NATIVE_DIR 指向 win32-native），` +
-      `Docker 场景可设置 MARVIS_USKEY_URL。`,
+      `Docker 场景可设置 MARVIS_USKEY_URL，或改回 MARVIS_USKEY_MODE=local + MARVIS_QIMEI36。`,
   )
 }
 
@@ -361,10 +415,19 @@ function scanForQimei(dir, depth) {
   return ""
 }
 
-/** 设备 qimei36：MARVIS_QIMEI36 → native/qimei36.txt → 客户端数据 → Beacon.getQimei() */
+/**
+ * 设备 qimei36：MARVIS_QIMEI36 → native/qimei36.txt → 客户端数据 → Beacon.getQimei()
+ *
+ * ⚠ 显式设置了 MARVIS_QIMEI36 但格式无效时返回空串（不悄悄改用本机另一个设备的值），
+ *   让本地签名给出明确报错。
+ */
 export function qimei36Of() {
-  const env = String(process.env.MARVIS_QIMEI36 || "").trim()
-  if (/^[0-9a-f]{36,40}$/i.test(env)) return env.toLowerCase()
+  const envRaw = String(process.env.MARVIS_QIMEI36 ?? "").trim()
+  if (envRaw) {
+    if (/^[0-9a-f]{36,40}$/i.test(envRaw)) return envRaw.toLowerCase()
+    warn("MARVIS_QIMEI36 格式无效（需要 36 位 hex），不会自动改用客户端数据")
+    return ""
+  }
   if (qimeiCache) return qimeiCache
   if (externalQimei) return externalQimei
 
@@ -407,7 +470,7 @@ export function qimei36Of() {
 /** 兼容旧名字（测试 / 旧调用方） */
 export const qimei36 = qimei36Of
 
-/** 客户端版本（写进 MarvisExt 的 clientVersion / clientPlatformVersion） */
+/** 客户端版本（Marvis-Agent/Agent，写进 MarvisExt.clientVersion） */
 export function clientVersion() {
   const env = String(process.env.MARVIS_CLIENT_VERSION || "").trim()
   if (env) return env
@@ -426,17 +489,53 @@ export function clientVersion() {
       /* 读不了就换下一个 */
     }
   }
-  return "1.60.3700.78"
+  return DEFAULT_AGENT_VERSION
 }
 
-/** 本地随机 uskey —— 只用于开发兜底（正式环境必 4100404） */
-export function localUskey() {
+function platformVersionFromPath(path) {
+  const match = /[\\/]Application[\\/]([^\\/]+)(?:[\\/]|$)/i.exec(String(path ?? ""))
+  return match ? match[1].trim() : ""
+}
+
+function platformVersionFromInstall() {
+  for (const hint of [process.env.MARVIS_CLIENT_ROOT, process.env.MARVIS_NATIVE_DIR, NATIVE_DIR]) {
+    const v = platformVersionFromPath(hint)
+    if (v) return v
+    const root = rootOf(hint)
+    if (root) {
+      const newest = newestUnderApplication(root)
+      const resolved = platformVersionFromPath(newest)
+      if (resolved) return resolved
+    }
+  }
+  return ""
+}
+
+/** 平台/应用版本（写进 MarvisExt.clientPlatformVersion） */
+export function clientPlatformVersion() {
+  const env = String(process.env.MARVIS_PLATFORM_VERSION || "").trim()
+  if (env) return env
+  return platformVersionFromInstall() || DEFAULT_PLATFORM_VERSION
+}
+
+/** 系统版本（写进 MarvisExt.osVersion） */
+export function osVersion() {
+  return String(process.env.MARVIS_OS_VERSION || "").trim() || DEFAULT_OS_VERSION
+}
+
+/** 开发兜底随机 uskey —— 正式环境必 4100404 */
+export function randomUskey() {
   return randomBytes(USKEY_BYTES).toString("base64")
 }
 
-/** `localUskey()` 的别名，保留旧名字方便迁移 */
+/** 旧名字：本地随机兜底（不是 0.4.0 的本地签名；新代码请用 local-uskey.mjs） */
+export function localUskey() {
+  return randomUskey()
+}
+
+/** 旧名字：`localUskey()` 的别名 */
 export function syntheticUskey() {
-  return localUskey()
+  return randomUskey()
 }
 
 /** 当前是否在用官方 Beacon SDK 签指纹（诊断用） */
@@ -445,22 +544,53 @@ export function usingNativeFingerprint() {
 }
 
 export function fingerprintStatus() {
-  const native = usingNativeFingerprint()
+  const mode = uskeyMode()
   const qimei = qimei36Of()
+  const localReady = LOCAL_QIMEI_RX.test(qimei)
+  const native = usingNativeFingerprint()
+  const external = Boolean(uskeyUrl())
+  const backend =
+    mode === "local"
+      ? localReady
+        ? "local"
+        : external
+          ? "external"
+          : allowRandomUskey()
+            ? "random"
+            : "none"
+      : native
+        ? "native"
+        : external
+          ? "external"
+          : allowRandomUskey()
+            ? "random"
+            : "none"
   return {
+    mode,
     native,
     nativeDir: NATIVE_DIR,
     beaconVersion,
     beaconError,
     qimei36: qimei ? `${qimei.slice(0, 6)}…` : "",
     qimei36Length: qimei.length,
-    backend: native ? "native" : uskeyUrl() ? "external" : "random",
+    localReady,
+    external,
+    backend,
   }
 }
 
 /** 给用户看的说明 */
 export function fingerprintHint() {
+  const mode = uskeyMode()
+  const qimei = qimei36Of()
+  if (mode === "local") {
+    if (LOCAL_QIMEI_RX.test(qimei)) {
+      return "使用纯 JS 本地算法现签设备指纹（qimei36 来自 MARVIS_QIMEI36 / 本机客户端数据）"
+    }
+    if (uskeyUrl()) return "本地缺少 qimei36，将回落到外部出票服务（MARVIS_USKEY_URL / native/uskey-url.txt）"
+    return "本地签名缺少 36 位 qimei36：设置 MARVIS_QIMEI36 或 native/qimei36.txt，或切 MARVIS_USKEY_MODE=native"
+  }
   if (usingNativeFingerprint()) return "使用本机 Marvis 客户端的 Beacon SDK 现签设备指纹"
   if (uskeyUrl()) return "使用外部出票服务（MARVIS_USKEY_URL / native/uskey-url.txt）"
-  return "未配置真实出票：随机 uskey 会被上游 4100404 拦截"
+  return "未配置真实出票：随机 uskey 会被上游 4100404 拦截（MARVIS_ALLOW_RANDOM_USKEY=1 仅开发兜底）"
 }

@@ -1,33 +1,70 @@
-// Marvis 上游协议 —— 请求头与签名
+// Marvis 上游协议 —— 请求头与签名（0.4.0，对齐 Marvis 1.60.3800.x 客户端）
 //
-// ⚠ 本文件的请求形状**逐字段对齐 magpie-marvis-single 0.1.0 的实测可用版本**
-//   （2026-12 直打上游验证）：
-//     · Marvis-Scene = chat（不是 agent_chat / preload_summary）
-//     · Ual-Access-Login-Type = 6（客户端登录态；账号自己的 loginType 可覆盖）
-//     · Ual-Access-MarvisExt 只放 8 个键，字母序、紧凑 JSON：
-//         clientPlatformVersion / clientVersion / guid / nonce / originOpenID /
-//         qimei36 / reqScene / uskey
-//     · busInfo 七段，model= 用槽位名；uskey 由 Beacon SDK 按这份 busInfo 现签
-//     · UA 用 Marvis agent 自己的 AsyncOpenAI/Python 2.32.0
+// 本文件的请求形状按本机官方客户端 1.60.3800.x 静态字段（pyd）与社区 2026-12-17/18 实测对齐
+// （未做真实抓包；0.4.0 也未向真实上游发请求验证）：
+//   · Marvis-Scene = agent_chat；Marvis-AgentTag = main
+//   · Ual-Access-Login-Type 与 uskey 签名的 login_type 在聊天请求恒为 6
+//     （QQ/微信 OAuth 账号 metadata 里的 1/2 只用于 /v3 业务接口）
+//   · Ual-Access-MarvisExt 是紧凑 JSON（无空格），字段顺序固定：
+//       qimei36, osVersion, guid, uskey, nonce, reqScene, taskType,
+//       clientVersion, clientPlatform, clientPlatformVersion,
+//       [subScene], isIoa
+//     **不含** originOpenID（它只在 busInfo 里）
+//   · busInfo 七段，model= 用槽位名（与 body 的 model 一致）；
+//     uskey 按这份 busInfo 现签
+//   · Marvis-Model-Level 不再写死 1：opts.modelLevel → MARVIS_MODEL_LEVEL → 1
+//   · Marvis-Experiment-Id 有值才带：opts.experimentId → MARVIS_EXPERIMENT_ID
+//   · UA 用 Marvis agent 自己的 AsyncOpenAI/Python 2.32.0
 //
 // 两个上游，两套鉴权，**不要混**：
 //   /v1/chat/completions  模型网关 → Ual-Access-* + Ual-Access-MarvisExt（uskey）。**不要签名**。
 //   /v3/*                 业务接口 → 要 md5(query + timestamp + accessKey + nonce) 签名。
 //
-// 把 UAL 签名头加到模型网关上是**错**的：会从 403 风控变成 401 登录态过期（实测）。
+// 把 UAL 签名头加到模型网关上是**错**的：会从 403 风控变成 401 登录态过期（历史实测）。
 
 import { createHash, randomUUID } from "node:crypto"
 import { ACCESS_KEY, BUSINESS_ID, CLIENT, BROWSER_UA, BASE, DEFAULT_MODEL } from "../context.mjs"
-import { getUskey, qimei36Of, clientVersion } from "./fingerprint.mjs"
+import {
+  getUskey,
+  qimei36Of,
+  clientVersion,
+  clientPlatformVersion,
+  osVersion,
+} from "./fingerprint.mjs"
 
-/** 2026-12 实测可用的场景值；不要在没重新验证的情况下改回 agent_chat */
-const SCENE = "chat"
+const DEFAULT_SCENE = "agent_chat"
 const AGENT_TAG = "main"
-/** 客户端登录态的类型码。QQ/微信 OAuth 账号会在 metadata 里带 1/2，由调用方覆盖 */
-const CLIENT_LOGIN_TYPE = "6"
+/** 聊天请求恒为 6（客户端登录态）；不要被账号 loginType 或环境变量覆盖 */
+const CHAT_LOGIN_TYPE = "6"
+const DEFAULT_REQ_SCENE = 0
+const DEFAULT_TASK_TYPE = "user"
+const DEFAULT_CLIENT_PLATFORM = "Windows"
 
 function hex32() {
   return randomUUID().replace(/-/g, "")
+}
+
+function envBool(name, fallback) {
+  const raw = String(process.env[name] ?? "").trim().toLowerCase()
+  if (!raw) return fallback
+  if (["1", "true", "yes", "on"].includes(raw)) return true
+  if (["0", "false", "no", "off"].includes(raw)) return false
+  return fallback
+}
+
+function envInt(name, fallback) {
+  const raw = String(process.env[name] ?? "").trim()
+  if (!raw) return fallback
+  const n = Number(raw)
+  return Number.isFinite(n) ? n : fallback
+}
+
+export function newConversationId() {
+  return `conv_${hex32()}`
+}
+
+export function newResponseId() {
+  return `resp_${hex32()}`
 }
 
 /**
@@ -37,17 +74,45 @@ function hex32() {
  * 不能中途再生成第二套，否则 uskey 与头对不上。
  *
  * @param {{ openid?: string }} acct
- * @param {{ scene?: string, agentTag?: string, model?: string, conversationId?: string, responseId?: string, nonce?: string, loginType?: string }} [opts]
- * @returns {{ agentTag: string, scene: string, model: string, conversationId: string, responseId: string, nonce: string, loginType: string, busInfo: string }}
+ * @param {{
+ *   scene?: string, agentTag?: string, model?: string, conversationId?: string,
+ *   responseId?: string, nonce?: string, loginType?: string,
+ *   modelLevel?: string|number, experimentId?: string,
+ *   clientVersion?: string, clientPlatformVersion?: string, osVersion?: string,
+ *   clientPlatform?: string, taskType?: string, reqScene?: number, isIoa?: boolean, subScene?: string
+ * }} [opts]
  */
 export function requestIdentity(acct, opts = {}) {
   const agentTag = opts.agentTag || process.env.MARVIS_AGENT_TAG || AGENT_TAG
-  const scene = opts.scene || process.env.MARVIS_SCENE || SCENE
+  const scene = opts.scene || process.env.MARVIS_SCENE || DEFAULT_SCENE
   const model = opts.model || DEFAULT_MODEL
-  const conversationId = opts.conversationId || `conv_${hex32()}`
-  const responseId = opts.responseId || `resp_${hex32()}`
+  const conversationId = opts.conversationId || newConversationId()
+  const responseId = opts.responseId || newResponseId()
   const nonce = opts.nonce || randomUUID()
-  const loginType = String(opts.loginType || process.env.MARVIS_LOGIN_TYPE || CLIENT_LOGIN_TYPE)
+  // chat 恒 6：忽略 opts.loginType / MARVIS_LOGIN_TYPE / acct.loginType
+  const loginType = CHAT_LOGIN_TYPE
+
+  const agentVer = String(opts.clientVersion || clientVersion()).trim() || clientVersion()
+  const platformVer =
+    String(opts.clientPlatformVersion || clientPlatformVersion()).trim() || clientPlatformVersion()
+  const osVer = String(opts.osVersion || osVersion()).trim() || osVersion()
+  const clientPlatform =
+    String(opts.clientPlatform || process.env.MARVIS_CLIENT_PLATFORM || DEFAULT_CLIENT_PLATFORM).trim() ||
+    DEFAULT_CLIENT_PLATFORM
+  const taskType =
+    String(opts.taskType || process.env.MARVIS_TASK_TYPE || DEFAULT_TASK_TYPE).trim() || DEFAULT_TASK_TYPE
+  const reqSceneRaw = opts.reqScene !== undefined ? Number(opts.reqScene) : envInt("MARVIS_REQ_SCENE", DEFAULT_REQ_SCENE)
+  const reqScene = Number.isFinite(reqSceneRaw) ? reqSceneRaw : DEFAULT_REQ_SCENE
+  const isIoa = opts.isIoa !== undefined ? Boolean(opts.isIoa) : envBool("MARVIS_IS_IOA", false)
+  const rawSubScene = opts.subScene !== undefined ? opts.subScene : process.env.MARVIS_SUB_SCENE
+  const subScene = rawSubScene == null ? "" : String(rawSubScene).trim()
+
+  const rawLevel = opts.modelLevel !== undefined ? opts.modelLevel : process.env.MARVIS_MODEL_LEVEL
+  const modelLevel = rawLevel == null || String(rawLevel).trim() === "" ? "1" : String(rawLevel).trim()
+  const rawExperiment =
+    opts.experimentId !== undefined ? opts.experimentId : process.env.MARVIS_EXPERIMENT_ID
+  const experimentId = rawExperiment == null ? "" : String(rawExperiment).trim()
+
   const busInfo = [
     `marvisAgentTag=${agentTag}`,
     `marvisConversationID=${conversationId}`,
@@ -57,50 +122,73 @@ export function requestIdentity(acct, opts = {}) {
     `nonce=${nonce}`,
     `originOpenID=${acct?.openid ?? ""}`,
   ].join("&")
-  return { agentTag, scene, model, conversationId, responseId, nonce, loginType, busInfo }
+
+  return {
+    agentTag,
+    scene,
+    model,
+    conversationId,
+    responseId,
+    nonce,
+    loginType,
+    busInfo,
+    clientVersion: agentVer,
+    clientPlatformVersion: platformVer,
+    osVersion: osVer,
+    clientPlatform,
+    taskType,
+    reqScene,
+    isIoa,
+    subScene,
+    modelLevel,
+    experimentId,
+  }
 }
 
 /**
- * `Ual-Access-MarvisExt` —— single 实测可用的 8 段形状。
+ * `Ual-Access-MarvisExt` —— 0.4.0 新协议形状（11 个固定键 + 可选 subScene）。
  *
- * ⚠ 不要加 osVersion / taskType / clientPlatform / isIoa / subScene：
- *   single 用 8 段能过，fix 0.2.58 用 11 段失败 —— 字段集本身就是被校验的形状。
- * ⚠ JSON 必须紧凑（不能有空格），键按字母序；服务端按原文字符串校验。
- *
- * @param {{ guid?: string, openid?: string }} acct
- * @param {{ busInfo: string, nonce: string, loginType?: string }} identity
- * @returns {Promise<string>}
+ * 键顺序是协议的一部分，服务端按原文字符串校验；不要重排、不要加 originOpenID。
+ * 可选 subScene 只放在 isIoa 前面，无值时不出现。
  */
 export async function marvisExt(acct, identity) {
-  const version = clientVersion()
-  const uskey = await getUskey(identity.busInfo, version, {
+  const agentVer = String(identity.clientVersion || clientVersion()).trim() || clientVersion()
+  const platformVer =
+    String(identity.clientPlatformVersion || clientPlatformVersion()).trim() || clientPlatformVersion()
+  const uskey = await getUskey(identity.busInfo, agentVer, {
     guid: acct?.guid ?? "",
     login_openid: acct?.openid ?? "",
-    login_type: identity.loginType ?? "6",
+    login_type: CHAT_LOGIN_TYPE,
   })
-  return JSON.stringify({
-    clientPlatformVersion: version,
-    clientVersion: version,
-    guid: acct?.guid ?? "",
-    nonce: identity.nonce,
-    originOpenID: acct?.openid ?? "",
+  const ext = {
     qimei36: qimei36Of(),
-    reqScene: 1,
+    osVersion: String(identity.osVersion || osVersion()).trim() || osVersion(),
+    guid: acct?.guid ?? "",
     uskey,
-  })
+    nonce: identity.nonce,
+    reqScene: identity.reqScene ?? DEFAULT_REQ_SCENE,
+    taskType: String(identity.taskType || DEFAULT_TASK_TYPE).trim() || DEFAULT_TASK_TYPE,
+    clientVersion: agentVer,
+    clientPlatform: String(identity.clientPlatform || DEFAULT_CLIENT_PLATFORM).trim() || DEFAULT_CLIENT_PLATFORM,
+    clientPlatformVersion: platformVer,
+  }
+  const subScene = identity.subScene == null ? "" : String(identity.subScene).trim()
+  if (subScene) ext.subScene = subScene
+  ext.isIoa = Boolean(identity.isIoa)
+  return JSON.stringify(ext)
 }
 
 /**
- * 模型网关的完整请求头（字段集与 single 的 marvisHeaders 一致）。
+ * 模型网关的完整请求头。
  *
  * @param {{ openid: string, accessToken: string, guid: string, loginType?: string }} acct
- * @param {{ scene?: string, agentTag?: string, model?: string, conversationId?: string, responseId?: string, nonce?: string, loginType?: string }} [opts]
+ * @param {Parameters<typeof requestIdentity>[1]} [opts]
  * @returns {Promise<Record<string, string>>}
  */
 export async function llmHeaders(acct, opts = {}) {
   const identity = requestIdentity(acct, opts)
   const ext = await marvisExt(acct, identity)
-  return {
+  const headers = {
     Accept: "application/json",
     "Content-Type": "application/json",
     "User-Agent": CLIENT,
@@ -122,11 +210,13 @@ export async function llmHeaders(acct, opts = {}) {
     "Marvis-Conversation-ID": identity.conversationId,
     "Marvis-Response-ID": identity.responseId,
     "Marvis-Scene": identity.scene,
-    "Marvis-Model-Level": "1",
+    "Marvis-Model-Level": identity.modelLevel,
     "Marvis-Protocol-Version": "1000",
     "X-Device-GUID": acct.guid ?? "",
     "Ual-Access-MarvisExt": ext,
   }
+  if (identity.experimentId) headers["Marvis-Experiment-Id"] = identity.experimentId
+  return headers
 }
 
 /**
@@ -164,7 +254,7 @@ export function businessHeaders(acct, { query, method = "GET" }) {
     "Ual-Access-Signature": ualSignature(query, timestamp, nonce),
     "Ual-Access-Guid": acct.guid ?? "",
     "Ual-Access-Access-Token": acct.accessToken,
-    "Ual-Access-Login-Type": acct.loginType ?? CLIENT_LOGIN_TYPE,
+    "Ual-Access-Login-Type": acct.loginType ?? CHAT_LOGIN_TYPE,
     "Ual-Access-Openid": acct.openid,
   }
 }

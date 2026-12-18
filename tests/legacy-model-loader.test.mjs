@@ -10,7 +10,8 @@
 //   · 其余模型（含 TABLE 外的旧真实槽位、随手编的 ID）一律出网，由上游响应决定；
 //   · 上游 `4130001` / `无效模型id` → 模型级 404（此时 fetch 已经是 1 次：真的问过上游）；
 //   · `5104002` 是 RPC 故障，**不**做全局 404 映射；
-//   · TABLE 8 条 + 旧数字下标 0..7 不回归；`main-auto` 仍是内部槽位，显示名不变。
+//   · TABLE 8 条（0.4.0 公共槽位，主槽位显示名 `auto`）不回归；`main-auto` 仍是内部槽位。
+//   · 0.4.0 起旧数字下标 0..7 不再映射，原样出网由上游决定。
 //   · denylist 判定对首尾空白 / 大小写不敏感：`"kimi-k2.5 "` / `"Kimi-K2.5"` 这类
 //     手工配置写法同样本地 404、fetch 0（`isUnavailableModel` 先 trim + toLowerCase）。
 //
@@ -21,8 +22,19 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 
-import { loaderHook, DEFAULT_MODEL } from "../src/hooks/loader.mjs"
-import { DISPLAY_BY_SLOT, MODEL_ALIASES } from "../src/context.mjs"
+// 离线出票：不读本机 Marvis 客户端、不触网，也不启用 opt-in 的 model_route
+process.env.MARVIS_USKEY_MODE = "local"
+process.env.MARVIS_QIMEI36 = "0123456789abcdef0123456789abcdef0123"
+process.env.MARVIS_NATIVE_DIR = "Z:\\__no_such_marvis_native__"
+process.env.MARVIS_CLIENT_ROOT = "Z:\\__no_such_marvis_client__"
+process.env.MARVIS_CLIENT_VERSION = "1.60.3800.870"
+process.env.MARVIS_PLATFORM_VERSION = "1.60.3800.92"
+delete process.env.MARVIS_USKEY_URL
+delete process.env.MARVIS_ALLOW_RANDOM_USKEY
+delete process.env.MARVIS_MODEL_ROUTE
+
+const { loaderHook, DEFAULT_MODEL } = await import("../src/hooks/loader.mjs")
+const { DISPLAY_BY_SLOT } = await import("../src/context.mjs")
 
 const CHAT_URL = "https://yybadaccess.3g.qq.com/v1/chat/completions"
 
@@ -77,7 +89,7 @@ function requestFor(model, stream = false) {
 }
 
 /** 上游正常回包（200，非流式 JSON） */
-function upstreamOk(model = "deepseek-v4-1-flash-261017") {
+function upstreamOk(model = "deepseek-v4.1-flash-external") {
   return new Response(
     JSON.stringify({
       id: "chatcmpl-test",
@@ -217,21 +229,20 @@ test("上游只说「无效模型id」没有业务码时也归入 404（fetch �
 })
 
 // ─────────────────────────────────────────────────────────────
-// ④ TABLE 8 条 + 旧数字 0..7 不回归；main-auto 仍是内部槽位
+// ④ TABLE 8 条（0.4.0 公共槽位）全部放行；旧数字下标不再映射；main-auto 仍是内部槽位
 // ─────────────────────────────────────────────────────────────
 
-test("TABLE 8 条槽位 / 显示名 / 旧下标 0..7 全部放行且出网", async () => {
+test("TABLE 8 条槽位 / 显示名全部放行且出网；旧数字下标原样透传", async () => {
   assert.equal(Object.keys(DISPLAY_BY_SLOT).length, 8)
-  assert.equal(Object.keys(MODEL_ALIASES).length, 8)
-  assert.equal(DEFAULT_MODEL, "main-auto", "main-auto 仍是内部槽位")
-  assert.notEqual(DISPLAY_BY_SLOT["main-auto"], "main-auto", "卡片显示名仍是真实模型名")
+  assert.equal(DEFAULT_MODEL, "deepseek-v4.1-flash-official", "默认优先派遣 official")
+  assert.equal(DISPLAY_BY_SLOT["main-auto"], "auto", "主槽位显示名为 auto")
 
   const cases = []
   for (const [slot, display] of Object.entries(DISPLAY_BY_SLOT)) {
     cases.push([slot, slot], [display, slot])
   }
-  for (const [index, slot] of Object.entries(MODEL_ALIASES)) {
-    cases.push([index, slot])
+  for (const index of ["0", "1", "7"]) {
+    cases.push([index, index])
   }
 
   for (const [model, expectedSlot] of cases) {

@@ -13,9 +13,9 @@
 //   · 合并必须**幂等**：`mergeModels(defaults, mergeModels(defaults, user))` 与原结果一致
 //     （否则第二次合并会把第一次留下的 `main-auto` 键再归一一次，用户看到模型漂移）
 //   · 其余 defaults 外条目**原样保留**：键 / id / name 不改写成别的模型
-//   · 能归一到 defaults 的（旧数字下标 `0`…`7` / 槽位名 `main-auto` /
-//     真实显示名）仍归一成真实显示名，apiId 保留上游槽位名
-//   · `staticModels()` / `providerModels()` 对外仍只有 8 个真实显示模型，
+//   · 能归一到 defaults 的（当前槽位名 `main-auto` / 当前显示名）仍归一成显示名，
+//     apiId 保留上游槽位名；旧数字下标与旧显示名在 0.4.0 已删除，不再映射
+//   · `staticModels()` / `providerModels()` 对外仍只有 8 个显示模型，
 //     内部槽位名 `main-auto` 不得出现在 key / id / name
 //   · 用户改过的字段优先，插件只补缺
 
@@ -140,34 +140,49 @@ test("denylist 与保留共存：混合输入下 kimi 走、app-auto 留", () =>
   )
 })
 
-// ── 4. 数字 0..7 仍归一真实显示名 ────────────────────────────────
+// ── 4. 旧数字下标 0..7 在 0.4.0 不再映射 ─────────────────────────
 
-test("旧数字下标 0..7 归一成真实显示名，apiId 保留槽位名", () => {
+test("旧数字下标 0..7 不再映射：纯数字键被丢弃，默认 8 条仍补齐", () => {
   const list = Object.values(defaults)
   const user = Object.fromEntries(
-    list.map((m, i) => [String(i), { ...m, id: String(i), name: String(i) }]),
+    list.map((m, i) => [String(i), { id: String(i), name: String(i), limit: { context: 123_456 } }]),
   )
   const merged = mergeModels(defaults, user)
 
   assert.deepEqual(Object.keys(merged).filter((k) => /^\d+$/.test(k)), [], "输出不得残留纯数字键")
   assert.deepEqual(Object.keys(merged).sort(), defaultKeys)
   for (const key of defaultKeys) {
-    assert.equal(merged[key].id, key, `${key} 的 id 必须是真实显示名`)
-    assert.equal(merged[key].name, key, `${key} 的 name 必须是真实显示名`)
+    assert.equal(merged[key].id, key, `${key} 的 id 必须是显示名`)
+    assert.equal(merged[key].name, key, `${key} 的 name 必须是显示名`)
+    assert.equal(merged[key].limit.context, defaults[key].limit.context, "旧数字键不能覆盖默认模型")
   }
-  assert.equal(merged["deepseek-v4-1-flash-261017"].apiId, "main-auto")
+  assert.equal(merged["auto"].apiId, "main-auto")
   assert.equal(merged["HY-Vision-2.0-instruct"].apiId, "hunyuan-turbos-vision")
 })
 
-test("旧槽位名 main-auto 归一成真实显示名，apiId 保留 main-auto", () => {
+test("数字键旧条目若带合法 apiId：按 apiId 归一到显示名，数字 name 回落显示名", () => {
+  const user = Object.fromEntries(
+    Object.values(defaults).map((m, i) => [String(i), { ...m, id: String(i), name: String(i) }]),
+  )
+  const merged = mergeModels(defaults, user)
+
+  assert.deepEqual(Object.keys(merged).sort(), defaultKeys)
+  for (const key of defaultKeys) {
+    assert.equal(merged[key].id, key)
+    assert.equal(merged[key].name, key, `${key} 的纯数字 name 不能保留`)
+  }
+  assert.equal(merged["auto"].apiId, "main-auto")
+})
+
+test("槽位名 main-auto 归一成显示名 auto，apiId 保留 main-auto", () => {
   const merged = mergeModels(defaults, {
     "main-auto": { id: "main-auto", name: "main-auto", limit: { context: 2_000_000 } },
   })
   assert.equal(merged["main-auto"], undefined, "不能以槽位名作模型键")
-  const model = merged["deepseek-v4-1-flash-261017"]
-  assert.ok(model, "main-auto 必须归一成 deepseek-v4-1-flash-261017")
-  assert.equal(model.id, "deepseek-v4-1-flash-261017")
-  assert.equal(model.name, "deepseek-v4-1-flash-261017", "name 不能显示成槽位名")
+  const model = merged["auto"]
+  assert.ok(model, "main-auto 必须归一成 auto")
+  assert.equal(model.id, "auto")
+  assert.equal(model.name, "auto", "name 不能显示成槽位名")
   assert.equal(model.apiId, "main-auto")
 })
 
@@ -185,7 +200,7 @@ test("mergeModels 输出里 main-auto 只允许出现在 apiId", () => {
     assert.notEqual(model.id, "main-auto", "id 不能是内部槽位名")
     assert.notEqual(model.name, "main-auto", "name 不能是内部槽位名")
   }
-  assert.equal(merged["deepseek-v4-1-flash-261017"].apiId, "main-auto", "apiId 才允许是槽位名")
+  assert.equal(merged["auto"].apiId, "main-auto", "apiId 才允许是槽位名")
 })
 
 test("staticModels() / providerModels() 仍只有 8 个真实显示模型且 main-auto 不可见", () => {
@@ -229,15 +244,15 @@ test("用户字段优先：保留条目的用户值不被默认值覆盖", () =>
 
 test("用户字段优先：默认条目的用户值保留，没改的字段被补缺", () => {
   const merged = mergeModels(defaults, {
-    "deepseek-v4-1-flash-261017": {
-      id: "deepseek-v4-1-flash-261017",
+    auto: {
+      id: "auto",
       name: "我的 V4.1 Flash",
       limit: { context: 2_000_000 },
     },
   })
-  const model = merged["deepseek-v4-1-flash-261017"]
+  const model = merged["auto"]
   assert.equal(model.name, "我的 V4.1 Flash", "自定义 name 保留")
-  assert.equal(model.id, "deepseek-v4-1-flash-261017")
+  assert.equal(model.id, "auto")
   assert.equal(model.limit.context, 2_000_000)
   assert.equal(typeof model.limit.output, "number", "用户没改的 output 不能被吃掉")
   assert.equal(model.apiId, "main-auto")
@@ -256,7 +271,7 @@ test("自定义显示名只去掉首尾空白，不退回模型 id", () => {
 /** 带首尾空白的候选写法：手工配置里最常见的形态 */
 const PADDED_MAIN = ["main-auto ", " main-auto", "\tmain-auto\n", "main-auto\t"]
 
-test("带首尾空白的 main-auto 归一成真实显示名，不露出槽位名", () => {
+test("带首尾空白的 main-auto 归一成显示名 auto，不露出槽位名", () => {
   for (const key of PADDED_MAIN) {
     const merged = mergeModels(defaults, {
       [key]: { id: key, name: key, limit: { context: 2_000_000 } },
@@ -265,10 +280,10 @@ test("带首尾空白的 main-auto 归一成真实显示名，不露出槽位名
     assert.equal(merged["main-auto"], undefined, "不能以 main-auto 作为模型键")
     assert.equal(merged["main-auto "], undefined)
 
-    const model = merged["deepseek-v4-1-flash-261017"]
-    assert.ok(model, `${JSON.stringify(key)} 必须归一成真实显示名`)
-    assert.equal(model.id, "deepseek-v4-1-flash-261017")
-    assert.equal(model.name, "deepseek-v4-1-flash-261017", "name 不能是 main-auto / 带空白")
+    const model = merged["auto"]
+    assert.ok(model, `${JSON.stringify(key)} 必须归一成显示名 auto`)
+    assert.equal(model.id, "auto")
+    assert.equal(model.name, "auto", "name 不能是 main-auto / 带空白")
     assert.equal(model.apiId, "main-auto", "apiId 才保留上游槽位名")
     assert.equal(model.limit.context, 2_000_000, "用户改过的 context 必须保留")
     assert.equal(typeof model.limit.output, "number", "用户没改的 output 不能被吃掉")
@@ -285,7 +300,7 @@ test("二次合并幂等：带空白的主观配置不会在第二次合并里�
 
   assert.equal(once["main-auto"], undefined, "一次合并后就不能残留 main-auto 键")
   assert.equal(once["main-auto "], undefined, "一次合并后就不能残留带空白的键")
-  assert.ok(once["deepseek-v4-1-flash-261017"], "main-auto 的空白变体必须已经归一到真实显示名")
+  assert.ok(once["auto"], "main-auto 的空白变体必须已经归一到显示名 auto")
   assert.ok(once["app-auto"], "app-auto 的空白变体按 trim 后的键保留")
   assert.equal(once["kimi-k2.5"], undefined, "denylist 的空白变体一次合并就删掉")
 
@@ -310,7 +325,7 @@ test("isUnavailableModel 对首尾空白 / 大小写不敏感，且不误伤旧�
   for (const model of variants) {
     assert.equal(isUnavailableModel(model), true, `${JSON.stringify(model)} 必须判为不可用`)
   }
-  for (const model of ["", "app-auto", "file-auto", "main-auto", "deepseek-v4-1-flash-261017", "HY-Vision-2.0-instruct", "0", "7"]) {
+  for (const model of ["", "app-auto", "file-auto", "main-auto", "auto", "deepseek-v4.1-flash-external", "HY-Vision-2.0-instruct", "0", "7"]) {
     assert.equal(isUnavailableModel(model), false, `${JSON.stringify(model)} 不能被误判为不可用`)
   }
 })

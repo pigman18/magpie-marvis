@@ -68,15 +68,7 @@ test("走 bridge 读改写：options.get / set 都在，且写回保留别的键
   assert.match(fl.js, /submit/, "首行文本写回要挂在「保存」按钮的 submit 上")
   assert.ok(!/addEventListener\("input"/.test(fl.js), "首行文本不要边打字边写：options.set 一秒最多一次")
 
-  const vision = panels.find((p) => p.file.includes("vision"))
-  assert.ok(vision, "缺少视觉模型面板")
-  const vm = panelFiles(vision)
-  assert.ok(vm.js.includes("视觉模型"), "视觉面板写回 loader 读的「视觉模型」")
-  assert.ok(vm.js.includes("HY-Vision-2.0-instruct"), "面板要默认显示 HY-Vision 2.0")
-  // 路由插件里同名模型很多：chip 必须画出实际 provider，并标出 auto 路由组
-  assert.ok(vm.js.includes("owned_by"), "provider 要取 /v1/models 的 owned_by")
-  assert.ok(vm.js.includes("vm-chip-prov"), "chip 要渲染 provider")
-  assert.ok(vm.js.includes("magpie_label"), "provider 名优先用 magpie_label 的可读名字")
+  assert.equal(panels.some((p) => p.file.includes("vision")), false, "视觉桥接与视觉面板已移除")
 })
 
 test("面板不得自己发网络请求（沙箱里也没有网络）", () => {

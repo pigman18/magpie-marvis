@@ -1,0 +1,377 @@
+# 模型指纹检测方法（modelprint + 自建补充探针）
+
+> **magpie-marvis 工程副本说明**：本目录按本次指纹检测只带 `modelprint-local.mjs`、`modelprint-reasoning.mjs`、`modelprint-reasoning-analyze.mjs` 及 `scripts/modelprint/`（unclecode/modelprint 0.8.0 probes，MIT）；其余脚本见原 Desktop/scripts。`modelprint-local.mjs` 默认从同级 `scripts/modelprint/` 加载 probes；两个采集脚本新增 `--delay <ms>` 用于每个上游请求前休眠（风控场景建议 3000+）。
+
+本文记录 2026-12-11 ～ 2026-12-15 在本机端点 `http://127.0.0.1:3425/v1`（magpie）上实测用过的指纹检测方法、判读规则、已失效手段和局限。**只有已实测验证过的内容写在这里；未验证或失效的地方已明确标注。**
+
+---
+
+## 0. 总体思路
+
+"模型指纹"分三层，不同层解决的问题不一样：
+
+| 层级 | 看什么 | 能证明什么 | 不能证明什么 |
+|---|---|---|---|
+| **模型层** | tokenizer 计数（4 项）、推理链形态（语言/长度/口头禅/错误模式） | 分词器家族、推理风格是否同源 | 不能证明权重完全相同 |
+| **包装/网关层** | template-offset、响应头/id 格式、err-* 文案、usage 是否透传 | 网关怎么包装、是否透传上游 | 不能代表模型本身 |
+| **能力/性能层** | 可用性、TK/S、难题正确率 | 服务质量 | 不能单独证明模型身份 |
+
+**核心原则**：任何指纹必须先在"已知不同的模型"上验证有区分度，再去解释目标模型。没有对照的指纹等于没测。
+
+---
+
+## 1. 基础：取模型列表与路由关系
+
+### 1.1 模型列表
+
+```bash
+curl -s http://127.0.0.1:3425/v1/models \
+  -H "Authorization: Bearer $KEY" -o models.json
+```
+
+读 `data[].id / display_name / owned_by / context_length / max_output_tokens / reasoning`。
+
+### 1.2 路由组（magpie 特有）
+
+在 magpie 上，`group/*` 是路由组，实际会把请求分给成员 provider。配置在：
+
+- `%USERPROFILE%/.config/magpie/providers.json` → `providers[]`（每个 provider 的 `models`、`pickedFrom`、`chat` 地址）和 `groups[]`（`id`、`name`、`members`、`routing`、`seen`）
+- `%USERPROFILE%/.config/magpie/group-history.json` → 路由组的历史变更
+- `%USERPROFILE%/AppData/Local/magpie/logs/app.log` → 每次真实调用走的是哪个 provider
+
+**实测例子（2026-12-15）**：
+- "DeepSeek V4.1 Flash 1214" 对应 routing group `group/auto-deepseek-flash`，成员是 `raccoon/sn-deepseek-v4-1-flash-1214` 和 `opencode-go/deepseek-v4.1-flash`；当时 raccoon 返回 400 积分不足，实际走 opencode-go。
+- krow 的 DeepSeek V4.1 Flash 是 `krowork/krow-model-n`。
+- 裸名 `deepseek-v4.1-flash-1214` 可以调通，返回 `gw-` 开头的 id，即路由到该组。
+
+> 说明：`/v1/models` 不列出的模型名也可能被 magpie 接受（例如 `opencode-go/deepseek-v4.1-flash` 可直接调用）；失败时报错会列出"did you mean"候选。
+
+---
+
+## 2. 14 项 modelprint 探针
+
+### 2.1 来源与脚本
+
+复用 [unclecode/modelprint](https://github.com/unclecode/modelprint) 0.8.0 的探针集，脚本：
+
+```bash
+node scripts/modelprint-local.mjs \
+  --base http://127.0.0.1:3425/v1 --key $KEY \
+  --models "model-a,model-b" \
+  --out C:/code/pigman18/_modelprint_compare/<name> --lanes 4
+```
+
+- 默认跑 14 个探针；`cap-contextceiling` 因成本高默认跳过（`--with-cap` 才启用）
+- 输出 `summary.md` + 每个模型一个 JSON（含 raw）
+- 可选 `--filter a,b` 从 `/v1/models` 里按子串筛模型
+
+### 2.2 探针清单与作用
+
+| 探针 | 读什么 | 判读 |
+|---|---|---|
+| `tok-english` / `tok-chinese` / `tok-code` / `tok-emoji` | 固定文本的 `prompt_tokens` 减去单字符基线（归一化，抵消隐藏模板） | **模型层强证据**。同家族 4/4 相同；不同家族不同 |
+| `template-offset` | 1 token 与 9 token prompt 的模板偏移 `+N (delta 7)` | **网关层**，不是模型特征 |
+| `err-temperature` | 发 `temperature: 2.0` 是否被拒、拒绝文案 | 网关/上游错误处理风格 |
+| `err-maxtokens` | `max_tokens: 10^9` 的返回 | 同上 |
+| `err-code-family` | 错误体的结构（numeric-code / type / param） | 同上 |
+| `finish-vocab` | 正常结束与截断时的 `finish_reason` | 词表惯例 |
+| `net-region` | OpenRouter 元数据 | 本端点恒为 `no-router-metadata` |
+| `net-genrecord` | `/generation` 账本 | 本端点恒为 `no-generation-ledger` |
+| `net-headerdna` | 响应头/id 前缀 | 反映网关响应格式（如 `id:gw-`、`xreq:krow-… · id:chatcmpl-krow-eb`） |
+| `net-pathsplit` | 上游会不会拒绝某 payload | 本端点恒为 `no-upstream-reject-path` |
+| `lp-geometry` | logprobs 分布 | 本端点恒为 `logprobs-unsupported` |
+
+### 2.3 本端点上的实测表现（2026-12-11 ～ 12-15）
+
+- **err-\* 探针在本端点几乎没有区分度**：所有可用模型都是 `accepts 2.0 (ceiling >= 2)`、`accepted 10^9 (silently capped)`、`no upstream error`、`stop · length`——这些是 magpie 网关统一处理的。
+- **net-region / net-genrecord / net-pathsplit / lp-geometry 在本端点恒为固定值**（无元数据、无账本、无拒绝路径、不支持 logprobs），没有区分力。
+- `net-headerdna` 有区分力，但区分的是**网关**：例如 `gw-` 前缀 vs `chatcmpl-krow-…`、有无 `x-request-id`。
+- `template-offset` 有区分力，但区分的是**网关包装层**（实测：主群 `auto/deepseek-v4.1-flash` +12，opencode-go/deepseek-v4.1-flash +31，krowork/krow-model-n +31，loomy 实测到的 5 个模型均 +21，`loomy/auto` 一次网络错误未取到）。
+
+### 2.4 实测参考（2026-12-15，新模型）
+
+| 探针 | opencode-go/deepseek-v4.1-flash | krowork/krow-model-n | group/auto-deepseek-flash | auto/deepseek-v4.1-flash（主群参考） |
+|---|---|---|---|---|
+| tok-english | 49 | 49 | 49 | 49 |
+| tok-chinese | 53 | 53 | 53 | 53 |
+| tok-code | 62 | 62 | 62 | 62 |
+| tok-emoji | 83 | 83 | 83 | 83 |
+| template-offset | +31 | +31 | +31 | +12 |
+| net-headerdna | id:gw- | xreq:krow-… · id:chatcmpl-krow-eb | id:gw- | xreq:… · id:chatcmpl- |
+
+`krowork/krow-model-n` 的 `err-maxtokens` 返回 HTTP 500 `internal_error`（网关侧），≠ 模型指纹差异。
+
+---
+
+## 3. Tokenizer 探针的"网关伪影"陷阱（重要）
+
+### 3.1 现象（实测，2026-12-11 ～ 12-14）
+
+loomy 网关下 6 个不同家族模型返回完全相同的 tokenizer 值：
+
+| 模型 | tok-en | tok-zh | tok-code | tok-emoji | template |
+|---|---|---|---|---|---|
+| loomy/deepseek-v4.1-flash-1017 | 56 | 52 | 73 | 102 | +21 |
+| loomy/spark-x2.6 | 56 | 52 | 73 | 102 | +21 |
+| loomy/GLM-5.3-Flash | 56 | 52 | 73 | 102 | +21 |
+| loomy/qwen3.8-flash | 56 | 52 | 73 | 102 | +21 |
+| loomy/Hy4-Flash | 56 | 52 | 73 | 102 | +21 |
+| loomy/auto | 56 | 52 | 73 | 102 | — |
+
+而同一端点上的正常路由各不相同（对照）：
+`auto/glm-5.3-flash` = `64/56/60/90`，`auto/deepseek-v4-flash` = `49/53/62/83`，`workbuddy-ai/deepseek-v4.1-flash` = `49/53/62/83`。
+
+**结论**：loomy 网关自己用一套统一分词器算 `prompt_tokens`，没有透传上游 usage。GLM 和 Qwen 不可能共用 DeepSeek 的分词器。→ **这些 tokenizer 值对 loomy 完全失效，不能用来判断底层模型。**
+
+### 3.2 判读规则
+
+- 一个网关下**所有**不同家族模型 tokenizer 全部一样 → 网关伪影，放弃该网关的 tokenizer 判据。
+- 要确认探针本身有效，必须在**同一端点、同一时间**找到"已知不同"的对照（如 GLM vs DeepSeek 的值不同）。
+- 一个网关内不同模型值不同 → 才能用 tokenizer 值去比对指纹。
+
+### 3.3 附带坑：`usage` 不可信
+
+same gateway 实测还有：loomy `temperature=0` 重测仍不确定（同一模型同一 prompt 输出长度 132–173 tok 不等）、`max_tokens` 不严格遵守、`logprobs` 不支持。这些都会影响下游判据。
+
+---
+
+## 4. 可用性 / TK-S 统计
+
+脚本：
+- `scripts/modelprint-stats.mjs`：可用性判定 + tokenizer 组探针 + 非流式 TK/S 初测
+- `scripts/modelprint-tps-stream.mjs`：流式重新测 TK/S，并重写 `summary.md` / `summary.csv`
+
+```bash
+# 第一步：筛模型 + 可用性 + tokenizer
+node scripts/modelprint-stats.mjs --base http://127.0.0.1:3425/v1 --key $KEY \
+  --filter deepseek,flash --out C:/code/pigman18/_modelprint_stats --lanes 5
+
+# 第二步：流式 TK/S（读上一步 summary.json，3 次采样取中位）
+node scripts/modelprint-tps-stream.mjs --summary C:/code/pigman18/_modelprint_stats/summary.json \
+  --key $KEY --samples 3 --max-tokens 512 --lanes 6
+# 只重生成表格（不重测）：--report-only
+```
+
+### 口径（已实测实现）
+
+- **可用性**：发一次 `hi`（`max_tokens=16`），HTTP 200 且有 `choices` 记为可用；失败重试 3 次。
+- **TK/S**：流式请求，`temperature=0`，`max_tokens=512`；计时从第一个 `reasoning_content/content` delta 到 `finish_reason`，token 数取最后一个 chunk 的 `usage.completion_tokens`（含 reasoning tokens，不含 prefill）。每模型采样 3 次取中位数。
+  - 网关把整段 SSE 缓冲到结束后一次性下发时，首尾 delta 间隔≈0（如 1–2 ms），样本判为无效并剔除。
+  - 若有非流式回退，会标注 `method=end-to-end(...)` / `non-stream:...`。
+  - 部分路由不遵守 `max_tokens=512`（实测生成过 2000–11850 tokens），按实际 completion_tokens 计算。
+  - 波动大的路由会在表中给出 min–max（如 177.79–801.83、143.05–785.14），不要只看中位数。
+  - 中位数与单次结果差异可能很大，报告里必须写 `method`（`stream-median(n/N)`）。
+
+### 实测参考（2026-12-11，49 个 deepseek-flash 模型）
+
+- 45 / 49 可用；4 个不可用原因都是账号/套餐/上游：403 套餐不含、502 上游、400 积分不足、401 上游鉴权失败。
+- TK/S 中位 248.21，范围 34.36（`auto/deepseek-v4-flash-0731`）～ 853.96（`cursor/deepseek-v41-flash-1017`）。
+- tokenizer：37 个模型命中主群 `49/53/62/83`；3 个为 `48/52/61/83`（差 1，复测一致）；4 个明显离群（`eazydata` ×2、`loomy`、`meituan`）；`doubao/deepseek-v4-1-flash` 全部 `unstable`（多宿主）。
+
+---
+
+## 5. 重复监控（判断是否随机切换）
+
+脚本：`scripts/modelprint-watch.mjs`
+
+```bash
+node scripts/modelprint-watch.mjs --model loomy/deepseek-v4.1-flash-1017 \
+  --rounds 40 --interval 4000 --probe-concurrency 5 --key $KEY \
+  --out C:/code/pigman18/_modelprint_watch/loomy
+```
+
+- 每轮：一次 identity 调用（记录 id / reported model / 耗时）+ 5 个 tokenizer 组探针并发
+- 每个探针内部仍是"同一文本两次 + 单字符基线"，两次不一致会报 `unstable`
+- 输出 `rounds.jsonl`、`summary.json`、`summary.md`
+
+**实测（2026-12-11，loomy）**：40 轮、约 600 次调用、200 次探针执行：40/40 全是 `56/52/73/102`，`template-offset` 40/40 `+21`，`unstable` 0/200。→ 该窗口内没有随机切换。
+注意：loomy 的 tokenizer 值本身是网关伪影（见第 3 节），所以这只能证明"网关计数稳定"，不能证明"底层模型稳定"。
+
+---
+
+## 6. 推理链探针（目前最有效的模型层判据）
+
+脚本：`scripts/modelprint-reasoning.mjs` + `scripts/modelprint-reasoning-analyze.mjs`
+
+```bash
+node scripts/modelprint-reasoning.mjs --key $KEY \
+  --models "loomy/spark-x2.6,loomy/deepseek-v4.1-flash-1017,auto/deepseek-v4-flash" \
+  --samples 2 --lanes 4 --max-tokens 3000 --out <dir>
+node scripts/modelprint-reasoning-analyze.mjs --in <dir>/reasoning.json
+```
+
+### 6.1 为什么用它
+
+- 前面的 tokenizer/身份题/文风 n-gram 在 loomy 上都失效或噪声过大（见第 7 节）。
+- 推理链（`reasoning_content`）比最终措辞更少受 system 模板影响。
+- 不同模型家族在**推理语言、推理长度、口头禅、错误题目集合**上有稳定差异。
+
+### 6.2 题目与指标
+
+- 20 道带标准答案的题：数 r、1–100 中数字 7 出现次数、乘法、时钟、逻辑、浮点、排列、年龄、质数、概率、音节、日期、字符串、比例、汉字笔画、数列、布尔、排序、分割、十六进制。
+- 指标：`reasoning_cjk_ratio`（中文字符占比中位）、`reasoning_tokens` 中位、`等一下` / `对吧` / `不对` / `Let me` / `Wait` 出现率、答错题集合、推理链 trigram 相似度。
+
+### 6.3 实测结果（2026-12-14，loomy vs 主群）
+
+| 模型 | 中文占比 | rtok中位 | 等一下 | 对吧 | 不对 | Let me | 答对 |
+|---|---|---|---|---|---|---|---|
+| loomy/spark-x2.6 | 57% | 144.5 | 25% | 28% | 20% | 0% | 20/20 |
+| loomy/deepseek-v4.1-flash-1017 | 57% | 118.5 | 15% | 35% | 15% | 0% | 19/20 |
+| loomy/GLM-5.3-Flash | 57% | 125 | 13% | 23% | 10% | 0% | 20/20 |
+| loomy/qwen3.8-flash | 56% | 137 | 23% | 20% | 20% | 0% | 19/20 |
+| loomy/Hy4-Flash | 58% | 127 | 15% | 35% | 20% | 0% | 20/20 |
+| loomy/auto | 59% | 121.5 | 20% | 20% | 20% | 0% | 19/20 |
+| auto/deepseek-v4-flash | 0% | 60 | 0% | 0% | 0% | 0% | 20/20 |
+| auto/glm-5.3-flash | 0% | 64 | 0% | 0% | 0% | 28% | 20/20 |
+| auto/qwen3.8-flash | 6% | 82 | 0% | 0% | 5% | 0% | 20/20 |
+
+推理链 trigram 相似度：loomy 内部 2–3%，`auto/deepseek-v4-flash ↔ auto/qwen3.8-flash` 13%，loomy 与主群之间 0%。
+
+**结论**：loomy 六个模型推理风格高度同质（中文 56–59%、rtok 118–145、口头禅 13–35%），与主群 DeepSeek（英文/短）明显不同。这是 2026-12-14 能拿到的最有力证据。它支持"loomy 多个模型名路由到同一后端"，但仍不能证明后端就是 spark-x2.6（见第 10 节）。
+
+### 6.4 实测结果（2026-12-15，opencode 1214 / krow）
+
+| 模型 | 中文占比 | rtok中位 | 等一下 | 答对 |
+|---|---|---|---|---|
+| group/auto-deepseek-flash | 43% | 42.5 | 0% | 20/20 |
+| opencode-go/deepseek-v4.1-flash | 33% | 41.5 | 0% | 20/20 |
+| krowork/krow-model-n | 25% | 35 | 0% | 20/20 |
+| auto/deepseek-v4.1-flash（参考） | 0%（中位，实际中英混用） | 36.5 | 0% | 20/20 |
+
+→ 这三家都是短推理、中英混用、无口头禅、20/20，与 loomy 形态完全不同，与主群 DeepSeek 一致。
+
+---
+
+## 7. 已实测失效或不可靠的方法（别再重复踩坑）
+
+| 方法 | 脚本 | 实测结果 | 为什么失效 |
+|---|---|---|---|
+| 身份题「你是什么模型」 | `modelprint-repeat.mjs` | 6 个 loomy 模型全自称讯飞星火；但 `auto/glm-5.3-flash` 也自称星火、`auto/deepseek-v4-flash` 自称 Claude、`workbuddy-ai/...` 自称 DeepSeek | 回答由网关 system 模板决定，与权重无关 |
+| 25 道短答题一致率 | `modelprint-similarity.mjs` | 所有模型 92%+ 一致（最高 100%） | 题目太简单，无区分度 |
+| 逐字前缀重合 | `modelprint-outputdiff.mjs` / `modelprint-style.mjs` | 同模型自身重测前缀重合仅 3.7–8.8% | `temperature=0` 在本端点也不确定 |
+| bigram / trigram Jaccard | `modelprint-style-analyze.mjs` / `modelprint-trigram.mjs` | 自身基线 7.6–20.9%，跨模型比值 0.38–1.39 | 噪声与信号同量级 |
+| 逐对专属短语、自身基线、池对齐 | `modelprint-pairphrases.mjs` / `modelprint-selfbaseline.mjs` / `modelprint-poolcompare.mjs` | 各对比值无法区分 | 同一原因；采样噪声过大 |
+| 聚合文风（句长/标点/四字格） | `modelprint-stylometry.mjs` | loomy 内部互为最近邻但距离 1.60–2.12，无法给出结论 | 样本量小 + 模板影响 |
+| 输出确定性对比 | `modelprint-routecheck.mjs` | 短答 3 题 exact，其余 4 different；自身重测也变 | 不是可复现判据 |
+| `modelprint-watch.mjs` 的 tokenizer 值 | | loomy 40 轮稳定 | 稳定的是网关计数，不是模型 |
+| 模型列表里的 `owned_by` / `max_output_tokens` | /v1/models | 声明值 | 只是元数据，不是实测指纹 |
+
+---
+
+## 8. 判读流程（SOP）
+
+1. **列模型**：`/v1/models` + magpie `providers.json` / `group-history.json`，搞清楚模型 id、provider、路由组成员。
+2. **验探针**：同一端点上找"已知不同"的对照模型，确认 tokenizer 探针有区分度。若同网关不同家族模型 tokenizer 全相同 → 该网关 tokenizer 探针作废。
+3. **跑 14 项探针**：`modelprint-local.mjs`。只看模型层的 tok 四项；其余用来看网关层。
+4. **跑推理链探针**：`modelprint-reasoning.mjs` + analyze。看推理语言、rtok、口头禅、错误集合、trigram 相似度。
+5. **需要时重复采样**：`modelprint-watch.mjs`（看是否随机切换）、`modelprint-stats.mjs` + `modelprint-tps-stream.mjs`（可用性/TK-S）。
+6. **结论写法**：写清"哪个判据 + 什么实测值 + 对照组 + 局限"。tokenizer 相同只能说明同家族；tokenizer 不同是强证据但非权重证明；推理链同质是强证据但不是身份证明。
+
+---
+
+## 9. 本轮关键实测结论（供以后对照）
+
+### 9.1 2026-12-11 ～ 12-14：loomy
+
+- loomy 网关自己算 prompt_tokens（6 个不同家族全部 `56/52/73/102`，template `+21`）→ tokenizer 探针失效。
+- 3 天后（12-14）推理链：loomy 6 个模型中文占比 56–59%、rtok 中位 118–145、口头禅 13–35%、20 题错在 `r-cn-count`（赢的笔画数）和 `r-count2`（1–100 中 7 的出现次数）；主群 DeepSeek/GLM 是英文短推理、rtok 60–64、无口头禅、20/20 全对。
+- 12-14 的 tokenizer 复测里 loomy 仍是 `56/52/73/102`，与 12-11 一致。
+- **不能证明**"loomy 底层就是 spark-x2.6"：没有能直接读取权重的手段；当时做的身份题、文风、短答、逐字对比均无区分力。
+
+### 9.2 2026-12-15：opencode 1214 / krow
+
+- `group/auto-deepseek-flash`（DeepSeek V4.1 Flash 1214 路由组）成员：raccoon（400 积分不足）+ opencode-go/deepseek-v4.1-flash（可用）。
+- `opencode-go/deepseek-v4.1-flash`、`krowork/krow-model-n`、`group/auto-deepseek-flash` 的 tokenizer 全部 `49/53/62/83`（与主群参考 4/4 一致），template-offset `+31`（主群参考 `+12`）。
+- 推理链：三者 20/20 全对、rtok 中位 35–42.5、无口头禅，与主群 DeepSeek 一致，与 loomy 形态不同。
+
+### 9.3 2026-12-19：raccoon 1017/1214 + marvis 三槽位
+
+本轮只通过本机网关 `http://127.0.0.1:3425/v1` 测试，未直接打上游；Marvis 模型使用
+`--lanes 1 --delay 4000/5000` 顺序节流，**全程未触发 4100404/risk_blocked**。
+目标模型：`raccoon/sn-deepseek-v4-1-flash-1017`、`raccoon/sn-deepseek-v4-1-flash-1214`、
+`marvis/deepseek-v4.1-flash-external`、`marvis/deepseek-v4.1-flash-official`、
+`marvis/deepseek-v4-flash-volcengine`。
+
+| 模型 | tok-en/zh/code/emoji | template-offset | err-maxtokens | finish-vocab | 推理链 |
+|---|---|---|---|---|---|
+| raccoon 1017 | 49/53/62/83 | +5 | router-validated | stop · length | 无 reasoning_content；答对 19/20（错 r-mix） |
+| raccoon 1214 | 49/53/62/83 | +5 | router-validated | 429（限流，未取到） | 无 reasoning_content；答对 20/20 |
+| marvis external | 49/53/62/83 | +31 | accepted 10^9（silently capped） | stop · length | 中文占比 0%，rtok 中位 38，20/20 |
+| marvis official | 49/53/62/83 | +31 | router-validated | stop · length | 中文占比 41%，rtok 中位 45，20/20 |
+| marvis volcengine | 49/53/62/83 | +84 | accepted 10^9（silently capped） | stop · stop | 中文占比 3%，rtok 中位 65.5，20/20，Wait 5% |
+| opencode 1214（参照） | 49/53/62/83 | +31 | router-validated | stop · length | 中文占比 6%（12-15 参考 33%），rtok 中位 41.5，19/20（错 r-cn-count），无口头禅；net-headerdna `id:chatcmpl-cac` |
+
+同时间同网关对照（验证 tokenizer 探针仍有区分度）：`raccoon/sn-glm-5-3-flash` = 47/56/unstable/90；
+`marvis/hy4` = 48/49/63/82。五个目标模型四项 tokenizer 完全一致（均为 DeepSeek 分词器家族），
+但**不能证明权重相同**。
+
+判读（限本轮窗口、每模型仅 1 次 reasoning 采样）：
+
+- raccoon 1017 与 1214：tokenizer、template-offset（+5）一致；两端均不返回 `reasoning_content`，
+  推理链判据不适用；仅能从最终答案看 1017 错 1 题（r-mix）、1214 全对，无更强同源证据。
+- marvis external：推理语言/长度（0% 中文、rtok 38）与 2026-12-15 主群 DeepSeek 参考（0%、36.5）
+  一致，明显不同于 loomy 形态（56–59%、118–145）。
+- marvis official：推理中文占比 41%、rtok 45，更接近 2026-12-15 的 1214 组参考（43%、42.5），
+  与 external（0%、38）不同；单项采样，只能作为“可能不同检查点/路由”的线索，不能当作权重证明。
+- marvis volcengine：template +84、finish `stop · stop`、rtok 65.5（更长、Wait 5%），
+  与 external/official 的 template +31、`stop · length` 明显不同，提示不同上游/网关或检查点；
+  槽位名为 `deepseek-v4-flash-*`，不应当作 V4.1 Flash 的同一权重。
+- opencode 1214 参照（2026-12-19 采样）：tokenizer 与五个目标一致，template +31，err-maxtokens
+  router-validated，finish `stop · length`，net-headerdna `id:chatcmpl-cac`；reasoning 中文占比 6%
+  （12-15 参考 33%，单次波动），rtok 中位 41.5（与 12-15 的 41.5 一致），19/20（错 r-cn-count）。
+  Marvis official 的 template +31、rtok 45、router-validated、finish `stop · length` 与它较接近，
+  但中文占比 41% vs 6%、net-headerdna 前缀不同；external 是 rtok 38/中文 0% 且 err-maxtokens
+  accepted 10^9。**单轮证据不足以确认 official=1214**，需要多次 reasoning 采样复核。
+- 这些差异属于网关/路由/检查点线索；tokenizer 一致只能证明同分词器家族，推理链差异需要更多采样复核。
+
+视觉直连实测（2026-12-19，绕开本地网关，经插件 `llmHeaders()` 直连 `BASE_V1`）：
+
+- `deepseek-v4.1-flash-external`：HTTP 200，精确返回 `VISION-7F3A-92`，prompt_tokens=240（含图片），1.66s。
+- `deepseek-v4.1-flash-official`：HTTP 200，精确返回 `VISION-7F3A-92`，prompt_tokens=240（含图片），5.8s。
+- `deepseek-v4-flash-volcengine`：直连请求 300s 超时；经本地网关的对照请求里模型收到的是
+  `<image_base64>` 截断文本占位，返回“无法识别”（reasoning_tokens=28910），判定不能直接识图；
+  插件按纯文本槽位处理（不支持图片，不做视觉桥接）。
+- 直连测试期间未出现 4100404/risk_blocked。
+
+原始结果：`C:/code/pigman18/_modelprint_compare/run-20261219/`（含各模型 summary、reasoning.json、
+reasoning-all 分析）；直连结果：`C:/code/pigman18/_modelprint_compare/direct-marvis-vision-20261219.jsonl` 等。
+
+---
+
+## 10. 局限与未验证
+
+- `cap-contextceiling`（上下文上限）**一直未跑**（成本高/耗时长）。
+- 本端点 `temperature=0` 不确定、`max_tokens` 不严格遵守、`logprobs` 不支持、未提供 `/generation` 账本——这些都限制了可用判据。
+- tokenizer 一致只说明同一分词器家族，**不能证明权重相同**；tokenizer 不同是强证据但非权重证明。
+- 推理链同质/错误模式重合是强证据，但同样不是数学意义上的权重证明。
+- 2026-12-14 的"loomy 全部中文推理"结论只覆盖当时窗口和当时模型列表；后续路由可能变化，结论应带日期。
+- 网关/路由信息来自本机 magpie 配置与日志，换机器/换版本可能不同。
+
+---
+
+## 11. 脚本清单
+
+| 脚本 | 用途 |
+|---|---|
+| `scripts/modelprint-local.mjs` | 通用 OpenAI-compatible 跑 modelprint 14 探针（默认跳过 cap） |
+| `scripts/modelprint-stats.mjs` | 可用性 + tokenizer 组 + 非流式 TK/S |
+| `scripts/modelprint-tps-stream.mjs` | 流式 TK/S 复测 + 重生成 summary.md/csv |
+| `scripts/modelprint-watch.mjs` | 单模型多轮 tokenizer 指纹监控 |
+| `scripts/modelprint-reasoning.mjs` | 20 道难题采集推理链 + 答案 |
+| `scripts/modelprint-reasoning-analyze.mjs` | 推理链语言/长度/口头禅/错题/相似度汇总 |
+| `scripts/modelprint-similarity.mjs` | 25 道短答题一致率矩阵 |
+| `scripts/modelprint-routecheck.mjs` | 多模型同题输出对比 |
+| `scripts/modelprint-outputdiff.mjs` | 两模型 temperature=0 输出逐条对比 |
+| `scripts/modelprint-style.mjs` | 开放式 prompt 多次采样 |
+| `scripts/modelprint-style-analyze.mjs` | bigram 风格分析 |
+| `scripts/modelprint-trigram.mjs` | 三元组风格分析 |
+| `scripts/modelprint-pairphrases.mjs` | 逐对专属短语共享 |
+| `scripts/modelprint-selfbaseline.mjs` | 同模型自身基线 |
+| `scripts/modelprint-poolcompare.mjs` | 池对齐 trigram 对比 |
+| `scripts/modelprint-pooldetect.mjs` | 单模型多采样 + 参考匹配（池检测） |
+| `scripts/modelprint-stylometry.mjs` | 聚合文风特征最近邻 |
+| `scripts/modelprint-repeat.mjs` | 同题重复采样一致性 |
+| `scripts/modelprint-compare.mjs` | 与 modelprint 仓库参考指纹匹配（辅助脚本；本会话的参考比对实际用内联 Python 完成） |
+
+> 所有脚本接收 `--key` 或环境变量 `MODELPRINT_KEY` / `OPENAI_API_KEY`；基础地址默认 `http://127.0.0.1:3425/v1`。
+> 运行过程中用到的原始数据与报告在 `C:\code\pigman18\_modelprint_stats\`、`_modelprint_watch\`、`_modelprint_compare\`。
