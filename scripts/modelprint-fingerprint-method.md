@@ -359,8 +359,23 @@ reasoning-all 分析）；直连结果：`C:/code/pigman18/_modelprint_compare/d
 - 期间 1214：27×200 + 1×429；imodel/1017：27×200 + 6×429（Loomy 上游 `模型服务当前繁忙` rate_limit_error）；
   未触发 Marvis 冷却/4100404。因已出现多次 429，没有继续测其余 loomy 文本模型。
 
+**loomy 推理链**（07:27–07:41，`modelprint-reasoning.mjs`，20 题 ×1 次，`--lanes 1 --delay 3000`）：
+
+| 模型 | 中文占比 | rtok中位 | 等一下 | 对吧 | 不对 | Wait | 答对 | 错题 |
+|---|---|---|---|---|---|---|---|---|
+| loomy/deepseek-v4.1-flash-1214 | 57% | 128 | 15% | 30% | 20% | 0% | 18/20 | r-age, r-cn-count |
+| loomy/imodel/deepseek-v4.1-flash-1017 | 58% | 145 | 20% | 30% | 15% | 0% | 19/20 | r-cn-count |
+
+- 两者推理 trigram 相似度 3%，与 12-14 loomy 内部基线（2–3%）一致；形态仍在 12-14 loomy 群
+  （中文 56–59%、rtok 118–145、口头禅 13–35%）范围内，明显不同于 opencode 1214（中文 6%、rtok 41.5、
+  无口头禅）与 marvis official（中文 41%、rtok 45）。
+- 采集期间两模型各有 20×200，1214 另 2×429、imodel/1017 另 1×429 + 1×502 + 2×499（重试后完成）；
+  未触发 Marvis 冷却/4100404。
+- 结论：loomy 的 1214 名称并未表现出主群 1214 的推理形态；仍只能确认它和 loomy 1017 在同一网关风格群，
+  不能证明底层权重相同。
+
 结果文件：`C:/code/pigman18/_modelprint_compare/run-20261220/`（`marvis-official`、`loomy-1214`、
-`loomy-imodel-1017` 及对应 `.log`）。
+`loomy-imodel-1017`、`loomy-reasoning-1214`、`loomy-reasoning-imodel-1017`、`loomy-reasoning-all` 及对应 `.log`）。
 
 ---
 
