@@ -336,6 +336,32 @@ node scripts/modelprint-reasoning-analyze.mjs --in <dir>/reasoning.json
 原始结果：`C:/code/pigman18/_modelprint_compare/run-20261219/`（含各模型 summary、reasoning.json、
 reasoning-all 分析）；直连结果：`C:/code/pigman18/_modelprint_compare/direct-marvis-vision-20261219.jsonl` 等。
 
+### 9.4 2026-12-20：marvis official 复测 + loomy 1214 / imodel 1017
+
+环境与风控：
+- 12-20 当天 marvis 已高强度使用：截至开测前 972 次 200、27 次 503 ECONNRESET、0 次 403/4100404；
+  06:19 最后一批 ECONNRESET 后静置约 38 分钟才开测；`magpie-marvis-cooldown.json` 的 `devices` 为空。
+- 全部经本机网关 `http://127.0.0.1:3425/v1`，`--lanes 1 --delay 5000`，14 项探针（默认不含 cap）。
+
+**marvis/deepseek-v4.1-flash-official**（06:58–07:02）：
+- 与 12-19 报告逐项一致：`49/53/62/83`、template `+31`、err-maxtokens `router-validated`、
+  err-code-family `no upstream error`、finish `stop · length`、net-headerdna `id:chatcmpl-`。
+- 本轮请求记录 26×200、2×503 ECONNRESET（长输出时上游断开，探针重试后成功）、1×400 invalid parameter；
+  26 次 200 的 `served` 全是 `deepseek-v4.1-flash-official`；无 403/4100404，冷却文件仍为空。
+- 因中途出现 2 次 ECONNRESET，本轮没有继续测 external / volcengine。
+
+**loomy（magpie 的另一个供应商；marvis 槽位与客户端里没有 loomy）**（07:15–07:23）：
+- `loomy/deepseek-v4.1-flash-1214` 与 `loomy/imodel/deepseek-v4.1-flash-1017` 的 14 项结果完全相同：
+  tokenizer `56/52/73/102`、template `+21`、err-maxtokens `accepted 10^9 (silently capped)`、
+  err-code-family `no upstream error`、finish `stop · length`、net-headerdna `id:chatcmpl-cht`。
+- 与 12-11 记的 loomy 6 模型同一组 tokenizer/template 值一致（loomy 网关自算 usage 的伪影，不能用来判底层模型）；
+  本轮两项都无法区分 1214 与 1017 的底层权重，只能说明该网关的包装指纹未变。
+- 期间 1214：27×200 + 1×429；imodel/1017：27×200 + 6×429（Loomy 上游 `模型服务当前繁忙` rate_limit_error）；
+  未触发 Marvis 冷却/4100404。因已出现多次 429，没有继续测其余 loomy 文本模型。
+
+结果文件：`C:/code/pigman18/_modelprint_compare/run-20261220/`（`marvis-official`、`loomy-1214`、
+`loomy-imodel-1017` 及对应 `.log`）。
+
 ---
 
 ## 10. 局限与未验证
