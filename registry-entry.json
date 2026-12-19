@@ -1,11 +1,11 @@
 {
   "package": "magpie-marvis",
-  "name": "腾讯 Marvis TENCENT",
+  "name": "腾讯 Marvis",
   "providers": [
     "marvis"
   ],
   "summary": {
-    "en": "腾讯 Marvis 的 magpie / OpenCode 供应商插件：8 个模型槽位，默认优先 DeepSeek V4.1 Flash official，另有 external、auto 动态路由、volcengine、Hy4、Hy4 Flash、HY-Vision 和 Qwen3 Vision；纯 JS 本地 uskey、QQ/微信登录、原生图片输入、设备级 4100404 自动冷却；需安装最新版 Marvis 客户端。",
-    "zh": "腾讯 Marvis 的 magpie / OpenCode 供应商插件：8 个模型槽位，默认优先 DeepSeek V4.1 Flash official，另有 external、auto 动态路由、volcengine、Hy4、Hy4 Flash、HY-Vision 和 Qwen3 Vision；纯 JS 本地 uskey、QQ/微信登录、原生图片输入、设备级 4100404 自动冷却；需安装最新版 Marvis 客户端。"
+    "en": "腾讯 Marvis 的 magpie / OpenCode 供应商插件：8 个模型槽位，默认优先 DeepSeek V4.1 Flash official，另有 external、auto 动态路由、volcengine、Hy4、Hy4 Flash、HY-Vision 和 Qwen3 Vision；纯 JS 本地 uskey、QQ/微信登录、原生图片输入、设备级 4100404 自动冷却；需安装最新版 Marvis 客户端。维护状态：正常维护。上游若改协议，本仓库会跟着修；问题请提 issue。",
+    "zh": "腾讯 Marvis 的 magpie / OpenCode 供应商插件：8 个模型槽位，默认优先 DeepSeek V4.1 Flash official，另有 external、auto 动态路由、volcengine、Hy4、Hy4 Flash、HY-Vision 和 Qwen3 Vision；纯 JS 本地 uskey、QQ/微信登录、原生图片输入、设备级 4100404 自动冷却；需安装最新版 Marvis 客户端。维护状态：正常维护。上游若改协议，本仓库会跟着修；问题请提 issue。"
   }
 }
