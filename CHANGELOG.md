@@ -3,6 +3,15 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 格式与规矩见 [UPDATING.md](./UPDATING.md)。
 
+## 0.4.2 — 2026-12-20
+
+**改（发布 npm 包 + 显示名去 TENCENT）**
+
+- npm 发布名改为 `@pigman18/magpie-marvis`（原 `magpie-marvis` 已被他人占用）；`publish:npm` 固定发布到官方 registry，README 安装说明同时给出 npm 与 GitHub 两种方式。
+- 供应商显示名从「腾讯 Marvis TENCENT」改为「腾讯 Marvis」（`magpie.name`、provider name、市场条目、面板标题同步）。
+- GitHub 仓库描述、registry 条目摘要与 README 顶部补充维护状态说明：「维护状态：正常维护。上游若改协议，本仓库会跟着修；问题请提 issue。」
+- release workflow 的 npm 步骤修正：`npm_name` 改为 scoped 包名，并把 `NPM_TOKEN` 映射为 `NODE_AUTH_TOKEN` 传给发布步骤。
+
 ## 0.4.1 — 2026-12-19
 
 **修复（默认不发送 `Marvis-Model-Level` + 4100404 设备级自动冷却）**
