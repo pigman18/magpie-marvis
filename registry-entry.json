@@ -1,5 +1,5 @@
 {
-  "package": "magpie-marvis",
+  "package": "@pigman18/magpie-marvis",
   "name": "腾讯 Marvis",
   "providers": [
     "marvis"

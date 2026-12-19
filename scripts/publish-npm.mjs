@@ -13,7 +13,7 @@
 import { spawnSync } from "node:child_process"
 import { readFileSync, writeFileSync } from "node:fs"
 
-const PUBLISH_AS = "magpie-marvis"
+const PUBLISH_AS = "@pigman18/magpie-marvis"
 const file = new URL("../package.json", import.meta.url)
 const original = readFileSync(file, "utf8")
 const pkg = JSON.parse(original)
@@ -21,7 +21,7 @@ const pkg = JSON.parse(original)
 pkg.name = PUBLISH_AS
 writeFileSync(file, JSON.stringify(pkg, null, 2) + "\n")
 try {
-  const r = spawnSync("npm publish --access public", { shell: true, encoding: "utf8" })
+  const r = spawnSync("npm publish --access public --registry https://registry.npmjs.org", { shell: true, encoding: "utf8" })
   if (r.stdout) process.stdout.write(r.stdout)
   if (r.stderr) process.stderr.write(r.stderr)
   if (r.status !== 0) {

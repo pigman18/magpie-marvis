@@ -45,7 +45,7 @@ jobs:
           fi
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "npm_name=magpie-marvis" >> "$GITHUB_OUTPUT"
+          echo "npm_name=@pigman18/magpie-marvis" >> "$GITHUB_OUTPUT"
 
       - name: Install dependencies (if any)
         run: |
@@ -76,6 +76,8 @@ jobs:
 
       - name: Publish to npm
         if: env.NPM_TOKEN != '' && steps.npmcheck.outputs.exists == 'false'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           set -euo pipefail
           npm run publish:npm

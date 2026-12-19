@@ -36,6 +36,14 @@
 
 ## 安装
 
+从 npm 安装：
+
+```bash
+magpie plugin add @pigman18/magpie-marvis
+```
+
+或直接从 GitHub 安装：
+
 ```bash
 magpie plugin add pigman18/magpie-marvis
 ```
