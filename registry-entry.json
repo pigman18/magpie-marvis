@@ -5,7 +5,7 @@
     "marvis"
   ],
   "summary": {
-    "en": "Tencent Marvis provider for magpie/OpenCode: 8 model slots with DeepSeek V4.1 Flash official as the default first-priority model, plus external, auto routing, DeepSeek V4 Flash Volcengine, Hy4, Hy4 Flash, HY-Vision 2.0 instruct and Qwen3 Vision. Requires the latest Marvis client installed; pure-JS local uskey, QQ/WeChat sign-in, native vision for official/external/hy4/hy4-flash/HY-Vision/Qwen3, and vision bridge for text-only slots.",
-    "zh": "腾讯 Marvis 的 magpie/OpenCode 供应商插件：8 个模型槽位，默认优先派遣 DeepSeek V4.1 Flash official，另有 external、auto 动态路由、DeepSeek V4 Flash Volcengine、Hy4、Hy4 Flash、HY-Vision 2.0 instruct、Qwen3 Vision。需要安装最新版 Marvis 客户端；支持纯 JS 本地 uskey、QQ/微信登录，official/external/hy4/hy4-flash/HY-Vision/Qwen3 支持图片，volcengine 等纯文本槽位不支持图片。"
+    "en": "Tencent Marvis provider for magpie/OpenCode: 8 model slots with DeepSeek V4.1 Flash official as the default first-priority model, plus external, auto routing, DeepSeek V4 Flash Volcengine, Hy4, Hy4 Flash, HY-Vision 2.0 instruct and Qwen3 Vision. Requires the latest Marvis client installed; pure-JS local uskey, QQ/WeChat sign-in, native image input for official/external/hy4/hy4-flash/HY-Vision/Qwen3 (volcengine and auto are text-only), and device-level 4100404 cooldown.",
+    "zh": "腾讯 Marvis 的 magpie/OpenCode 供应商插件：8 个模型槽位，默认优先派遣 DeepSeek V4.1 Flash official，另有 external、auto 动态路由、DeepSeek V4 Flash Volcengine、Hy4、Hy4 Flash、HY-Vision 2.0 instruct、Qwen3 Vision。需要安装最新版 Marvis 客户端；支持纯 JS 本地 uskey、QQ/微信登录，official/external/hy4/hy4-flash/HY-Vision/Qwen3 原生支持图片（volcengine、auto 不支持），内置设备级 4100404 自动冷却。"
   }
 }
