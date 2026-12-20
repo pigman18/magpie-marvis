@@ -75,3 +75,25 @@ Get-Process mitmdump -ErrorAction SilentlyContinue | Stop-Process
 # 删除包含 cookie/token 的抓包原件
 Remove-Item C:\code\pigman18\_loomy_capture\flows.jsonl, C:\code\pigman18\_loomy_capture\capture.jsonl -ErrorAction SilentlyContinue
 ```
+
+## msgid / turnid / chatid 的源码来源（Loomy 2.0.2，2026-12-20）
+
+新版安装包把主进程代码打包进了 `resources/app.asar`（`electron/chunk-*.js`，已压缩变量名，函数名通过 `o(fn,"name")` 保留）。对应逻辑：
+
+- `chunk-2ADW5JLJ.js` 的 `RunService.start()` 调用 `database.call("begin", { conversationId, text, clientMessageId, ... })`，返回 `{ runId, messageId }`；随后调用
+  `officialProviderHeaders({ conversationId, messageId: q.messageId, runId: q.runId, deviceId, loomyId, loomy_id })`，
+  返回 `{ traceparent, ChatId, MsgId, TurnId, X-Loomy-Device-ID }`。
+- `src/adapters/storage/database-worker.js` 的 `begin()` 内（`Re` = `node:crypto` 的 `randomUUID`）：
+  ```js
+  let b = Re()   // runs.id     → runId → 请求头 TurnId
+  let S = Re()   // assistant 消息 id → messageId → 请求头 MsgId
+  let F = Re()   // user 消息 id
+  // INSERT runs(id=b, client_message_id=clientMessageId)
+  // INSERT messages(id=F, role='user'); INSERT messages(id=S, role='assistant')
+  return { runId: b, messageId: S }
+  ```
+  所以：**`turnid` = 本次 run 的 UUID**；**`msgid` = 本次助手回复消息的 UUID**（不是用户消息 id，用户消息 id 是另一个 UUID，事后再用 `runUserMessageId` 查）；两者在同一个 DB 事务里一次生成。
+- `chatid` = 会话 id；`createConversation()` 里 `let d = Re(); INSERT INTO conversations(id...)`，同一会话内不变（与抓包中第一次/第二次请求 chatid 相同一致）。
+- `traceparent`（`officialProviderHeaders`）：``00-${randomUUID().replaceAll("-","")}-${randomUUID().replaceAll("-","").slice(0,16)}-01``（每次请求新生成；32 hex trace id + 16 hex span id）。设备证据模块之后可能再改写 traceparent 的 span 部分（源码 `apply`）。
+- `X-Loomy-Device-ID`：取 `deviceId`（缺省回退 `loomyId` / `loomy_id`），只接受 `/^[A-Za-z0-9][A-Za-z0-9._~-]{0,63}$/`，来自 `~/.loomy/device-id`。
+- `clientMessageId`（`RemoteAssistantService.send` 默认 `Die()`，`Die` 也是 `randomUUID`）只用于去重/队列/`accepted` 幂等键，不直接作为 `msgid` 请求头。
