@@ -7,7 +7,8 @@
 
 **改（默认同一时间只用一个账号）**
 
-- 插件默认声明 `maxAccounts: 1`（`package.json` 的 `magpie.maxAccounts` 与 auth hook 的 `maxAccounts`）：magpie 同一时间只使用 1 个 Marvis 账号（其余账号作为 reserve，当前账号不可用时才接手），避免并发请求在多个账号间分散触发 4100404；配合 magpie 的 `routing=drain` 可实现一个账号用到额度用尽再换下一个。
+- 插件默认声明 `maxAccounts: 1`（`package.json` 的 `magpie.maxAccounts` 与 auth hook 的 `maxAccounts`）：magpie 同一时间只使用 1 个 Marvis 账号（其余账号作为 reserve，当前账号不可用时才接手），避免并发请求在多个账号间分散触发 4100404。
+- **建议用户把 Marvis 的路由改为「用完再换」（`drain`）**：在 magpie 的 Marvis 提供商设置里把路由改成「用完再换 / Until used up」，或运行 `magpie provider set marvis routing=drain`（想按每小时剩余额度优先的可选 `pace-drain`）。配合默认的 `maxAccounts: 1`，就会一直用一个账号直到额度用尽再换下一个，而不是并发轮转到多个账号，降低触发 4100404 风控的概率；默认的 `order` / `smart` 在并发占满时仍可能让位给其他账号。
 
 ## 0.4.2 — 2026-12-20
 
