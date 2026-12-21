@@ -3,6 +3,12 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 格式与规矩见 [UPDATING.md](./UPDATING.md)。
 
+## 0.4.3 — 2026-12-22
+
+**改（默认同一时间只用一个账号）**
+
+- 插件默认声明 `maxAccounts: 1`（`package.json` 的 `magpie.maxAccounts` 与 auth hook 的 `maxAccounts`）：magpie 同一时间只使用 1 个 Marvis 账号（其余账号作为 reserve，当前账号不可用时才接手），避免并发请求在多个账号间分散触发 4100404；配合 magpie 的 `routing=drain` 可实现一个账号用到额度用尽再换下一个。
+
 ## 0.4.2 — 2026-12-20
 
 **改（发布 npm 包 + 显示名去 TENCENT）**
