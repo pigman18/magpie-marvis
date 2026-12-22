@@ -3,6 +3,12 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 格式与规矩见 [UPDATING.md](./UPDATING.md)。
 
+## 0.4.4 — 2026-12-22
+
+**改（提取 native 工具支持自定义安装目录）**
+
+- `tools/extract-native.mjs` 查找顺序改为：命令行参数 / `MARVIS_HOME` → Windows 注册表（`Tencent\Marvis\InstallPath`、卸载项、App Paths）→ 开始菜单/桌面快捷方式 → `Program Files` / `LOCALAPPDATA` 等标准目录兜底；要求 4 个 native 文件齐全且非空，按版本号数值排序取最高版本，自定义安装路径（如 `D:\app\Marvis`）也能自动定位（#4，xiaobaozheng）。
+
 ## 0.4.3 — 2026-12-22
 
 **改（默认同一时间只用一个账号）**
