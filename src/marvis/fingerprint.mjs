@@ -308,9 +308,10 @@ const LOCAL_QIMEI_RX = /^[0-9a-f]{36}$/i
  * @param {string} busInfo
  * @param {string} appVersion
  * @param {{ guid?: string, login_openid?: string, login_type?: string }} [account]
+ * @param {string} [qimeiOverride] 面板/选项提供的 qimei36（36 位 hex）；无效或空则按 qimei36Of() 读取
  * @returns {Promise<string>}
  */
-export async function getUskey(busInfo, appVersion, account = {}) {
+export async function getUskey(busInfo, appVersion, account = {}, qimeiOverride = "") {
   if (!busInfo) throw new Error("getUskey 需要 busInfo")
 
   const common = {
@@ -320,7 +321,10 @@ export async function getUskey(busInfo, appVersion, account = {}) {
   }
 
   if (uskeyMode() === "local") {
-    const qimei = qimei36Of()
+    const forced = /^[0-9a-f]{36}$/i.test(String(qimeiOverride || "").trim())
+      ? String(qimeiOverride).trim().toLowerCase()
+      : ""
+    const qimei = forced || qimei36Of()
     let localError = ""
     if (LOCAL_QIMEI_RX.test(qimei)) {
       try {

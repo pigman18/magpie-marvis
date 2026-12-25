@@ -2,14 +2,15 @@
 <html lang="zh">
 <head>
 <meta charset="utf-8">
-<title>首行文本 · 腾讯 Marvis</title>
+<title>Marvis 设置 · 腾讯 Marvis</title>
 <link rel="stylesheet" href="first-line.css">
 <script src="_magpie/bridge.js"></script>
+<script src="local-qimei.js"></script>
 <script src="first-line.js" defer></script>
 </head>
 <body>
 
-<!-- 一行：标签 · 当前值 · 「设置…」按钮。点按钮才弹出输入框，面板本身不占高度。 -->
+<!-- 两行：首行文本 / 设备凭证；点各自的「设置…」才弹输入框，面板本身不占高度。 -->
 <section class="fl">
   <div class="fl-row">
     <span class="fl-label" id="label">首行文本</span>
@@ -17,6 +18,13 @@
     <button id="open" class="fl-btn" type="button">设置…</button>
   </div>
   <p class="fl-status" id="saved" role="status" aria-live="polite"></p>
+
+  <div class="fl-row fl-row-sep">
+    <span class="fl-label" id="device-label">设备凭证</span>
+    <span class="fl-value" id="device-value">—</span>
+    <button id="open-device" class="fl-btn" type="button">设置…</button>
+  </div>
+  <p class="fl-status" id="device-saved" role="status" aria-live="polite"></p>
 
   <dialog id="dlg" class="fl-dialog">
     <form id="form" method="dialog" class="fl-form">
@@ -29,6 +37,24 @@
       <div class="fl-actions">
         <button id="cancel" class="fl-btn" type="submit" value="cancel">取消</button>
         <button id="save" class="fl-btn fl-primary" type="submit" value="save">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="device-dlg" class="fl-dialog">
+    <form id="device-form" method="dialog" class="fl-form">
+      <h2 id="device-title">设备凭证（qimei36）</h2>
+      <p class="muted" id="device-hint">
+        留空 = 自动从本机 Marvis 客户端读取；没有安装客户端（如 Linux / Docker）时可以填写 36 位 hex 的 qimei36。
+      </p>
+      <p class="muted" id="device-current"></p>
+      <input id="device-text" type="text" spellcheck="false" autocomplete="off" maxlength="64" placeholder="留空 = 自动读取；手动覆盖填 36 位 hex">
+      <p class="muted" id="device-note">
+        只用于纯 JS 本地 uskey 签名；环境变量 MARVIS_QIMEI36 优先级更高，非官方支持的手动设备凭证需自行确认来源。
+      </p>
+      <div class="fl-actions">
+        <button id="device-cancel" class="fl-btn" type="submit" value="cancel">取消</button>
+        <button id="device-save" class="fl-btn fl-primary" type="submit" value="save">保存</button>
       </div>
     </form>
   </dialog>

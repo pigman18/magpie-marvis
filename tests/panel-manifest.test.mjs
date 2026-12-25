@@ -23,7 +23,7 @@ const SLOTS = new Set(["agents", "usage", "settings", "provider"])
 function panelFiles(panel) {
   const html = readFileSync(join(ROOT, panel.file), "utf8")
   const srcs = [...html.matchAll(/<script[^>]+src="([^"]+)"/g)].map((m) => m[1])
-  const own = srcs.find((s) => !s.includes("_magpie/"))
+  const own = srcs.find((s) => !s.includes("_magpie/") && !s.endsWith("local-qimei.js"))
   assert.ok(own, `${panel.file} 要有自己的脚本`)
   const js = readFileSync(join(dirname(join(ROOT, panel.file)), own), "utf8")
   return { html, srcs, js }
@@ -65,6 +65,9 @@ test("走 bridge 读改写：options.get / set 都在，且写回保留别的键
   assert.ok(firstLine, "缺少首行文本面板")
   const fl = panelFiles(firstLine)
   assert.ok(fl.js.includes("提示词首行替换"), "首行面板写回 loader 读的「提示词首行替换」")
+  assert.ok(fl.js.includes("机器凭证"), "面板写回 loader 读的「机器凭证」qimei36 选项")
+  assert.ok(fl.html.includes("device-text"), "面板需要设备凭证输入框")
+  assert.ok(fl.html.includes("local-qimei.js"), "面板加载宿主生成的本机凭证预填脚本")
   assert.match(fl.js, /submit/, "首行文本写回要挂在「保存」按钮的 submit 上")
   assert.ok(!/addEventListener\("input"/.test(fl.js), "首行文本不要边打字边写：options.set 一秒最多一次")
 

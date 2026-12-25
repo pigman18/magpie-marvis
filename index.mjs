@@ -24,8 +24,17 @@ import { configHook } from "./src/hooks/config.mjs"
 import { authHooks } from "./src/auth.mjs"
 import { modelsHook } from "./src/hooks/models.mjs"
 import { PROVIDER, PROVIDER_NAME, BASE_V1, staticModels, providerModels, DEFAULT_MODEL } from "./src/context.mjs"
+import { syncPanelLocalCredential } from "./src/marvis/panel-credential.mjs"
 
 export const MarvisAuthPlugin = async (input, options) => {
+  // magpie 宿主：把本机 qimei36 写入 panel/local-qimei.js 供供应商面板预填/复制（失败不影响运行）
+  if (input?.magpie) {
+    try {
+      syncPanelLocalCredential()
+    } catch {
+      /* 面板预填失败不阻塞插件 */
+    }
+  }
   return {
     config: configHook(),
     auth: authHooks(input, options),

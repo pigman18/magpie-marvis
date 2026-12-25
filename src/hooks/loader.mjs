@@ -9,7 +9,7 @@
 // ⚠ 实测：把 UAL 签名头（md5 body+ts+accessKey+nonce）加到模型网关上是**错的** ——
 //   会从 403 风控变成 401 登录态过期。那套只用于 /v3/*。
 
-import { BASE_V1, DEFAULT_MODEL, DISPLAY_BY_SLOT, PROVIDER, canonicalModelId, isUnavailableModel, FIRST_LINE_OPTION_KEY } from "../context.mjs"
+import { BASE_V1, DEFAULT_MODEL, DISPLAY_BY_SLOT, PROVIDER, canonicalModelId, isUnavailableModel, FIRST_LINE_OPTION_KEY, DEVICE_CREDENTIAL_OPTION_KEY } from "../context.mjs"
 import { llmHeaders, newResponseId } from "../marvis/protocol.mjs"
 import { parseServedMeta, hasServedMeta, formatServedMeta } from "../marvis/served.mjs"
 import { modelRouteEnabled, routeModel } from "../marvis/model-route.mjs"
@@ -104,6 +104,32 @@ const FALLBACK_FIRST_LINE = "You are Marvis, Tencent's AI assistant."
  * @param {unknown} options 插件选项（设置页那个 JSON）
  * @returns {{ mode: "off" | "blocked" | "always", text: string }}
  */
+/**
+ * 面板选项里填写的设备凭证 qimei36（36 位 hex）。环境变量 MARVIS_QIMEI36 优先，
+ * 它存在时这里返回空，交给 qimei36Of() 按原有顺序处理；无效/留空同样返回空（自动读取客户端）。
+ * @param {unknown} options 插件选项
+ * @returns {string}
+ */
+function deviceCredentialOption(options) {
+  if (String(process.env.MARVIS_QIMEI36 ?? "").trim()) return ""
+  let opts = options
+  if (typeof opts === "string") {
+    try {
+      opts = JSON.parse(opts)
+    } catch {
+      opts = {}
+    }
+  }
+  const raw =
+    typeof opts?.[DEVICE_CREDENTIAL_OPTION_KEY] === "string"
+      ? opts[DEVICE_CREDENTIAL_OPTION_KEY]
+      : typeof opts?.qimei36 === "string"
+        ? opts.qimei36
+        : ""
+  const v = String(raw).trim().toLowerCase()
+  return /^[0-9a-f]{36}$/.test(v) ? v : ""
+}
+
 function firstLineOption(input, options) {
   let opts = options
   if (typeof opts === "string") {
@@ -481,6 +507,7 @@ export function loaderHook(input, options = {}) {
               ...(responseId ? { responseId } : {}),
               ...(routeMeta?.modelLevel ? { modelLevel: routeMeta.modelLevel } : {}),
               ...(routeMeta?.experimentId ? { experimentId: routeMeta.experimentId } : {}),
+              qimei36: deviceCredentialOption(options),
             })
           } catch (err) {
             throw new HeaderUnavailable(err?.message ?? String(err))
