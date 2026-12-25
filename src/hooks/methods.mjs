@@ -141,8 +141,11 @@ function oauthLogin(loginType, label, instructions) {  return {
           const browser = findBrowser()
           if (!browser) {
             throw new Error(
-              "没有找到可用的 Chromium 内核浏览器（Chrome / Edge / 360 / QQ 浏览器都行）。" +
-                "请装一个，或改用「从本机 Marvis 导入」。",
+              process.platform === "linux"
+                ? "没有找到可用的 Chromium 内核浏览器（Google Chrome / Chromium / Edge）。" +
+                    "Linux 请先安装 Google Chrome 或 Chromium（或改用「QQ / 微信登录（粘贴回调地址）」）。"
+                : "没有找到可用的 Chromium 内核浏览器（Chrome / Edge / 360 / QQ 浏览器都行）。" +
+                    "请装一个，或改用「从本机 Marvis 导入」。",
             )
           }
 

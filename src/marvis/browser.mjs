@@ -223,13 +223,97 @@ export function browserCandidates({ platform = process.platform, env = process.e
     ].map(([name, path]) => ({ name, path }))
   }
 
+  if (platform === "linux") {
+    const list = []
+    // ⚠ Linux 的浏览器可执行文件不在 ~/.config/...（那是 profile 目录）：
+    //   Chrome 的 .rpm/.deb 都装在 /usr/bin/google-chrome 或 /opt/google/chrome/，
+    //   Chromium 常见于 /usr/bin 或 snap。之前误把 profile 目录当可执行文件，
+    //   导致装了 Chrome 的 Linux 也报「没有找到可用的 Chromium 内核浏览器」。
+    for (const [name, path] of [
+      ["Chrome", "/usr/bin/google-chrome"],
+      ["Chrome", "/usr/bin/google-chrome-stable"],
+      ["Chrome", "/opt/google/chrome/google-chrome"],
+      ["Chrome", "/opt/google/chrome/chrome"],
+      ["Chrome", h ? `${h}/.local/bin/google-chrome` : ""],
+      ["Chrome", h ? `${h}/.local/bin/google-chrome-stable` : ""],
+      ["Chromium", "/usr/bin/chromium"],
+      ["Chromium", "/usr/bin/chromium-browser"],
+      ["Chromium", "/snap/bin/chromium"],
+      ["Brave", "/usr/bin/brave-browser"],
+      ["Brave", "/opt/brave.com/brave/brave-browser"],
+      ["Edge", "/usr/bin/microsoft-edge"],
+      ["Edge", "/usr/bin/microsoft-edge-stable"],
+      ["Edge", "/opt/microsoft/msedge/msedge"],
+      ["Vivaldi", "/usr/bin/vivaldi"],
+      ["Vivaldi", "/opt/vivaldi/vivaldi"],
+      ["Opera", "/usr/bin/opera"],
+    ]) {
+      add(list, name, path)
+    }
+    // PATH 里的自定义安装位置（/usr/local/bin、Nix、用户自装）也纳入候选
+    for (const dir of String(env.PATH || "").split(":")) {
+      if (!dir) continue
+      const base = dir.replace(/\/$/, "")
+      for (const [name, exe] of [
+        ["Chrome", "google-chrome"],
+        ["Chrome", "google-chrome-stable"],
+        ["Chromium", "chromium"],
+        ["Chromium", "chromium-browser"],
+        ["Brave", "brave-browser"],
+        ["Edge", "microsoft-edge"],
+        ["Edge", "microsoft-edge-stable"],
+        ["Vivaldi", "vivaldi"],
+        ["Opera", "opera"],
+      ]) {
+        add(list, name, `${base}/${exe}`)
+      }
+    }
+    return dedupe(list)
+  }
+
+  return []
+}
+
+/**
+ * Linux 上额外的启动参数。
+ *  · `--disable-dev-shm-usage`：小内存 VM 的 /dev/shm 往往只有 64MB，Chrome 会直接崩溃；
+ *  · `--no-sandbox`：以 root 运行时 Chrome 拒绝启动（"Running as root without --no-sandbox
+ *    is not supported"），临时一次性 profile 登录必须有这一条。
+ */
+export function linuxRunFlags({ platform = process.platform, uid = typeof process.getuid === "function" ? process.getuid() : undefined } = {}) {
+  if (platform !== "linux") return []
+  const flags = ["--disable-dev-shm-usage"]
+  if (uid === 0) flags.push("--no-sandbox")
+  return flags
+}
+
+/** 隔离浏览器的完整启动参数（纯函数，方便测试核对 root/非 root 的差异） */
+export function isolatedLoginArgs({
+  port,
+  profile,
+  platform = process.platform,
+  uid = typeof process.getuid === "function" ? process.getuid() : undefined,
+} = {}) {
   return [
-    ["Chrome", join(h, ".config/google-chrome/chrome")],
-    ["Chromium", join(h, ".config/chromium/chrome")],
-    ["Brave", join(h, ".config/BraveSoftware/Brave-Browser/brave")],
-    ["Vivaldi", join(h, ".config/vivaldi/vivaldi")],
-    ["Edge", join(h, ".config/microsoft-edge/msedge")],
-  ].map(([name, path]) => ({ name, path }))
+    `--remote-debugging-port=${port}`,
+    `--user-data-dir=${profile}`,
+    // 一次性全新 profile：没有历史 Cookie / 扩展 / 同步
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-extensions",
+    "--disable-background-networking",
+    "--disable-sync",
+    ...linuxRunFlags({ platform, uid }),
+    // 去掉自动化痕迹。⚠ 不用 `--disable-blink-features=AutomationControlled` ——
+    //   它会在地址栏下面挂一条「你使用的是不受支持的命令行标记」警告条，很扎眼。
+    //   `navigator.webdriver` 改用 CDP 的 `Page.addScriptToEvaluateOnNewDocument` 抹掉。
+    "--exclude-switches=enable-automation",
+    `--user-agent=${CHROME_UA}`,
+    "--lang=zh-CN",
+    // ⚠ 必须先开 about:blank：钩子（Fetch.enable / setExtraHTTPHeaders）要在
+    //   导航**之前**装好，否则首次请求漏过去，拦截永远不触发。
+    "about:blank",
+  ]
 }
 
 function dedupe(list) {
@@ -319,29 +403,15 @@ export async function openIsolatedLogin({
 
   const profile = mkdtempSync(join(tmpdir(), "magpie-marvis-login-"))
   const port = await freePort()
-  const child = spawn(
-    browser.path,
-    [
-      `--remote-debugging-port=${port}`,
-      `--user-data-dir=${profile}`,
-      // 一次性全新 profile：没有历史 Cookie / 扩展 / 同步
-      "--no-first-run",
-      "--no-default-browser-check",
-      "--disable-extensions",
-      "--disable-background-networking",
-      "--disable-sync",
-      // 去掉自动化痕迹。⚠ 不用 `--disable-blink-features=AutomationControlled` ——
-      //   它会在地址栏下面挂一条「你使用的是不受支持的命令行标记」警告条，很扎眼。
-      //   `navigator.webdriver` 改用 CDP 的 `Page.addScriptToEvaluateOnNewDocument` 抹掉。
-      "--exclude-switches=enable-automation",
-      `--user-agent=${CHROME_UA}`,
-      "--lang=zh-CN",
-      // ⚠ 必须先开 about:blank：钩子（Fetch.enable / setExtraHTTPHeaders）要在
-      //   导航**之前**装好，否则首次请求漏过去，拦截永远不触发。
-      "about:blank",
-    ],
-    { stdio: "ignore", windowsHide: false },
-  )
+  const child = spawn(browser.path, isolatedLoginArgs({ port, profile }), {
+    stdio: "ignore",
+    windowsHide: false,
+  })
+  // spawn 失败（不可执行、没有此文件）会发 'error' 事件；不接住会变成未捕获异常
+  let spawnError = null
+  child.on("error", (err) => {
+    spawnError = err
+  })
 
   const cleanup = () => {
     try {
@@ -363,12 +433,24 @@ export async function openIsolatedLogin({
     let pageWs = ""
     while (Date.now() < deadline) {
       if (signal?.aborted) throw new Error("登录已取消")
+      if (spawnError) throw new Error(`无法启动浏览器（${browser.path}）：${spawnError.message}`)
       try {
         const pages = await getJson(`http://127.0.0.1:${port}/json/list`, 1000)
         pageWs = pages.find((p) => p.type === "page" && p.webSocketDebuggerUrl)?.webSocketDebuggerUrl ?? ""
         if (pageWs) break
       } catch {
         /* 浏览器还没起好 */
+      }
+      // Chrome 以 root 运行、缺依赖、没有图形显示时会立刻退出；
+      // 不等满超时，直接报出可读原因。
+      if (child.exitCode !== null) {
+        throw new Error(
+          `浏览器启动后立即退出（${browser.name}，退出码 ${child.exitCode}）。` +
+            (process.platform === "linux"
+              ? "Linux 请确认有图形桌面（DISPLAY / WAYLAND_DISPLAY）且浏览器能直接启动（不缺依赖库）；"
+              : "") +
+            "或换一个 Chromium 内核浏览器再试。",
+        )
       }
       await new Promise((r) => setTimeout(r, 300))
     }
@@ -592,6 +674,8 @@ export const _internal = {
   CALLBACK_PATH,
   COMPLETE_PAGE,
   isCallbackUrl,
+  linuxRunFlags,
+  isolatedLoginArgs,
   freePort,
   dedupe,
   resetBrowserCache,
