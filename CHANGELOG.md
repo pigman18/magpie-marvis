@@ -3,6 +3,14 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 格式与规矩见 [UPDATING.md](./UPDATING.md)。
 
+## 0.4.5 — 2026-12-25
+
+**新增（面板设备凭证 + 最新客户端版本记录）**
+
+- 供应商设置面板改名为「Marvis 设置」，新增「设备凭证（qimei36）」输入行：打开设置时默认填入本机 Marvis 客户端的 qimei36（可直接复制到 Linux / Docker 填写），也可手动填写 36 位 hex 覆盖；留空或与本机值相同 = 自动从客户端读取，环境变量 `MARVIS_QIMEI36` 优先级更高；无效格式不保存（面板沙箱无法提供「获取凭证」按钮）。
+- 插件宿主启动时把本机 qimei36 写入运行时文件 `panel/local-qimei.js` 供面板预填（`.gitignore` 忽略、不进 npm 包；只含 qimei36，不含登录 token）。
+- README 与 `scripts/modelprint-fingerprint-method.md` 记录 2026-12-25 实测最新客户端：`Application 1.60.3800.108` / `win32-native 1.60.3800.813` / `MarvisAgent 1.60.3800.870` / `MarvisHost 1.60.3800.89`；`marvis/deepseek-v4.1-flash-official` 14 项指纹复测（`err-maxtokens` 变为 `accepted 10^9 (silently capped)`，其余不变），模型仍为 8 个槽位。
+
 ## 0.4.4 — 2026-12-22
 
 **改（提取 native 工具支持自定义安装目录）**

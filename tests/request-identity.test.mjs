@@ -188,6 +188,19 @@ test("MarvisExt 的环境变量覆盖生效", async () => {
   }
 })
 
+test("opts.qimei36 覆盖设备凭证（面板填写值）并用于 uskey", async () => {
+  const other = "fedcba9876543210fedcba9876543210abcd"
+  const h = await llmHeaders(acct, { model: "main-auto", qimei36: other.toUpperCase() })
+  const ext = JSON.parse(h["Ual-Access-MarvisExt"])
+  assert.equal(ext.qimei36, other)
+  assert.equal(ext.uskey.length, 504)
+  const id = requestIdentity(acct, { model: "main-auto", qimei36: other })
+  assert.equal(id.qimei36, other)
+  const hBad = await llmHeaders(acct, { model: "main-auto", qimei36: "not-a-qimei" })
+  const extBad = JSON.parse(hBad["Ual-Access-MarvisExt"])
+  assert.equal(extBad.qimei36, process.env.MARVIS_QIMEI36, "无效覆盖值回落到 qimei36Of()")
+})
+
 test("Marvis-Model-Level 默认不发；opts / 环境变量给值时发送且保持在 Scene 与 Protocol-Version 之间", async () => {
   const h0 = await llmHeaders(acct, { model: "main-auto" })
   assert.equal("Marvis-Model-Level" in h0, false)

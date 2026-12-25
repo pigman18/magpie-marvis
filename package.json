@@ -1,6 +1,6 @@
 {
   "name": "@pigman18/magpie-marvis",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "description": "magpie / OpenCode provider plugin for Tencent Marvis: its auto, DeepSeek V4.1 Flash (external/official), DeepSeek V4 Flash, Hy4, Hy4 Flash, HY-Vision 2.0 instruct and Qwen3 Vision models through the Marvis model gateway — no API key to paste, sign in with QQ or WeChat.",
   "type": "module",
   "main": "./index.mjs",
@@ -61,10 +61,10 @@
     "panels": [
       {
         "slot": "provider",
-        "title": "首行文本 First line text",
+        "title": "Marvis 设置 Marvis settings",
         "titles": {
-          "zh": "首行文本",
-          "en": "First line text"
+          "zh": "Marvis 设置",
+          "en": "Marvis settings"
         },
         "file": "panel/first-line.html"
       }

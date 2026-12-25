@@ -131,6 +131,9 @@ const TABLE = [
  */
 export const FIRST_LINE_OPTION_KEY = "提示词首行替换"
 
+/** 面板里填写的设备凭证（qimei36）；留空/缺失时自动从客户端读取 */
+export const DEVICE_CREDENTIAL_OPTION_KEY = "机器凭证"
+
 export const PLUGIN_OPTIONS = Object.freeze([
   Object.freeze({
     key: "first_line_fallback",

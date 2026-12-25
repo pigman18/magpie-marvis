@@ -377,6 +377,30 @@ reasoning-all 分析）；直连结果：`C:/code/pigman18/_modelprint_compare/d
 结果文件：`C:/code/pigman18/_modelprint_compare/run-20261220/`（`marvis-official`、`loomy-1214`、
 `loomy-imodel-1017`、`loomy-reasoning-1214`、`loomy-reasoning-imodel-1017`、`loomy-reasoning-all` 及对应 `.log`）。
 
+### 9.5 2026-12-25：客户端升级到 1.60.3800.108 后的 marvis official 复测
+
+环境变化（本机自动升级，2026-12-25 19:06–19:14）：
+- `Application` 主程序/win32-native 组件：`1.60.3800.92` / `1.60.3800.795` → **`1.60.3800.108` / `1.60.3800.813`**；旧版本目录已删除。
+- `agent-bridge`：`0.2.209.1774ffaa` → `0.4.2.7d7f3cec`；`OfflinePack` 更新到 `20261221121119`。
+- `MarvisAgent.exe`（1.60.3800.870）、`MarvisHost.exe`（1.60.3800.89）、`MarvisKnowledgebase.exe`（1.60.3800.53）未变。
+
+模型列表：
+- magpie 网关 `GET /v1/models` 的 marvis 模型仍是原来的 8 个槽位（官方/外部 DeepSeek V4.1 Flash、auto、volcengine、hy4、hy4-flash、HY-Vision-2.0-instruct、qwen3-vision），
+  没有新增槽位；模型注册表来源的 `MarvisAgent` 配置未随本次客户端更新变化。
+
+**marvis/deepseek-v4.1-flash-official**（14 项默认探针，`--lanes 1 --delay 5000`，176 秒，无 4100404）：
+- tokenizer 仍是 `49/53/62/83`，template `+31 (delta 7)`，err-temperature `accepts 2.0 (ceiling >= 2)`，
+  err-code-family `no upstream error (accepts 2.0)`，finish `stop · length`，lp-geometry `logprobs-unsupported`，
+  net-region/genrecord/pathsplit 与之前相同。
+- **变化：`err-maxtokens` 从 `router-validated (no upstream signal)` 变为 `accepted 10^9 (silently capped)`**
+  （上游不再拒绝超大 `max_tokens`，改为接受并静默截断）；`net-headerdna` 为 `id:chatcmpl-`（与 12-20 相同，
+  12-22 的 `id:chatcmpl-b` 只是响应 id 后缀随机字符）。
+- 与 12-22 报告逐项对比 12/14 一致；与 12-20 对比 13/14 一致。
+- 与公开指纹库（10 项可比较）最高匹配 `deepseek/deepseek-v4-flash @ SiliconFlow` 从 6/10 降为 **5/10**
+  （tokenizer 四项仍相同，`err-maxtokens` 不再一致，模板偏移仍 +31 vs +5）。
+
+结果文件：`C:/code/pigman18/_modelprint_compare/run-20261225/marvis-official/marvis-deepseek-v4.1-flash-official.json`。
+
 ---
 
 ## 10. 局限与未验证

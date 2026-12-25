@@ -146,6 +146,7 @@ export function requestIdentity(acct, opts = {}) {
     subScene,
     modelLevel,
     experimentId,
+    qimei36: String(opts.qimei36 ?? "").trim().toLowerCase(),
   }
 }
 
@@ -159,13 +160,17 @@ export async function marvisExt(acct, identity) {
   const agentVer = String(identity.clientVersion || clientVersion()).trim() || clientVersion()
   const platformVer =
     String(identity.clientPlatformVersion || clientPlatformVersion()).trim() || clientPlatformVersion()
+  // 面板里填写的 qimei36（36 位 hex）优先于自动读取客户端；无效/留空时沿用 qimei36Of()
+  const forcedQimei = /^[0-9a-f]{36}$/i.test(String(identity.qimei36 || ""))
+    ? String(identity.qimei36).toLowerCase()
+    : ""
   const uskey = await getUskey(identity.busInfo, agentVer, {
     guid: acct?.guid ?? "",
     login_openid: acct?.openid ?? "",
     login_type: CHAT_LOGIN_TYPE,
-  })
+  }, forcedQimei)
   const ext = {
-    qimei36: qimei36Of(),
+    qimei36: forcedQimei || qimei36Of(),
     osVersion: String(identity.osVersion || osVersion()).trim() || osVersion(),
     guid: acct?.guid ?? "",
     uskey,

@@ -13,7 +13,7 @@
 
 **必须安装最新版腾讯 Marvis 客户端**（Windows x64）。
 
-- 本插件按 Marvis `1.60.3800.x` 适配；2026-12-19 验证版本：`Application 1.60.3800.92` / `MarvisAgent 1.60.3800.870` / `MarvisHost 1.60.3800.89`。
+- 本插件按 Marvis `1.60.3800.x` 适配；2026-12-25 实测最新客户端版本：`Application 1.60.3800.108`（`win32-native` 1.60.3800.813）/ `MarvisAgent 1.60.3800.870` / `MarvisHost 1.60.3800.89`。
 - 客户端会静默升级；请保持客户端自动更新，插件每次请求会重新解析当前版本、安装目录和 `qimei36`。
 - 默认的纯 JS 本地 uskey 需要客户端安装目录/数据里的真实 `qimei36` 和客户端版本；没有安装客户端时默认无法正常出票。
 - 自定义安装路径请设置 `MARVIS_CLIENT_ROOT` 指向**安装根目录**（不要写带版本号的 `Application\<版本>`）。
@@ -30,6 +30,7 @@
   - 不支持图片：`deepseek-v4-flash-volcengine`、`main-auto`（动态路由，落点不保证原生识图）；插件不做视觉桥接
 - **流式** SSE、**思考** `reasoning_content`、**工具调用** function calling、**系统提示词**可替换。
 - **多账号**：QQ / 微信 OAuth、从本机 Marvis 导入、从客户端登录日志导入、无浏览器粘贴回调登录。
+- **面板设置「设备凭证」**：供应商卡片面板里可填写 36 位 hex 的 qimei36；打开设置时默认填入本机 Marvis 客户端的 qimei36（可直接复制到 Linux / Docker 手动填写），留空或保持本机值 = 自动从客户端读取，环境变量 `MARVIS_QIMEI36` 优先级更高。
 - **响应头观测**：读取 `Marvis-Actual-Model` / `Marvis-Model-Level` / `Marvis-Routed-Model` 等，能看见每次实际落点。
 
 ---
