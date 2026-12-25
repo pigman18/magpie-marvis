@@ -53,10 +53,10 @@ magpie plugin add pigman18/magpie-marvis
 
 | 登录方式 | 适用场景 |
 |---|---|
-| **QQ 登录 / 微信登录** | 本机有浏览器：自动打开隔离窗口，授权完自动关闭 |
+| **QQ 登录 / 微信登录** | 本机有 Chromium 内核浏览器（Windows / macOS / Linux 桌面 Chrome、Chromium、Edge 等）：自动打开隔离窗口，授权完自动关闭；Linux 以 root 运行时自动加 `--no-sandbox` |
 | **从本机 Marvis 导入** | 已安装并登录 Windows Marvis 客户端：读取本机登录态 |
 | **从本机 Marvis 登录日志导入** | 客户端登录过一次即可，无需保持客户端运行 |
-| **QQ / 微信登录（粘贴回调地址）** | 无浏览器环境（Docker / NAS / Linux）：授权后粘贴 `…marvis_oauth?…` 回调地址 |
+| **QQ / 微信登录（粘贴回调地址）** | 无浏览器环境（Docker / NAS / 没有 Chrome 的 Linux）：授权后粘贴 `…marvis_oauth?…` 回调地址 |
 
 **设备身份**：从本机导入的账号使用真实设备 GUID；聊天请求的 `Ual-Access-Login-Type` 恒为 `6`，与账号是 QQ（1）还是微信（2）无关（1/2 只用于 `/v3` 业务接口）。
 
