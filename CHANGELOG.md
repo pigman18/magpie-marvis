@@ -3,6 +3,14 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 格式与规矩见 [UPDATING.md](./UPDATING.md)。
 
+## 0.4.6 — 2026-12-25
+
+**修复（Linux 桌面可以正常打开隔离浏览器登录）**
+
+- Linux 登录不再误报「没有找到可用的 Chromium 内核浏览器」：候选改为真实可执行路径（`/usr/bin/google-chrome`、`/opt/google/chrome/`、`/usr/bin/chromium`、`/snap/bin/chromium` 等），并扫描 `PATH` 里的自定义安装位置，同时覆盖 Brave / Edge / Vivaldi / Opera（原来误把 `~/.config/google-chrome` 这个 profile 目录当成了浏览器程序）。
+- Linux 以 root 运行 magpie 时自动给隔离浏览器加 `--no-sandbox`（否则 Chrome 拒绝启动），并加 `--disable-dev-shm-usage` 避免小内存 VM 崩溃；普通用户仍保留 Chrome 沙箱。
+- 浏览器启动失败（不可执行、启动后立即退出）时立即给出可读原因，不再等满 5 分钟；Linux 找不到浏览器时提示安装 Google Chrome / Chromium，或改用「QQ / 微信登录（粘贴回调地址）」。
+
 ## 0.4.5 — 2026-12-25
 
 **新增（面板设备凭证 + 最新客户端版本记录）**
