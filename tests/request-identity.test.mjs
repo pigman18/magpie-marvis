@@ -8,6 +8,9 @@
 
 import test from "node:test"
 import assert from "node:assert/strict"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
 // 必须在 import 协议模块之前设置：fingerprint 在模块加载时解析 NATIVE_DIR
 process.env.MARVIS_USKEY_MODE = "local"
@@ -104,7 +107,7 @@ test("MarvisExt 是 0.4.0 的 11 键固定顺序，不含 originOpenID", async (
     "isIoa",
   ])
   assert.equal(ext.qimei36, process.env.MARVIS_QIMEI36)
-  assert.equal(ext.osVersion, "Windows-10-10.0.26200")
+  assert.equal(ext.osVersion, osVersion())
   assert.equal(ext.guid, acct.guid)
   assert.equal(ext.uskey.length, 504, "默认 local 模式输出纯 JS 504 字符 uskey")
   assert.equal(ext.reqScene, 0)
@@ -264,8 +267,32 @@ test("每次请求的 conv / resp / nonce / uskey 都不同（uskey 不可复用
 test("版本 / osVersion 默认常量对齐 1.60.3800.x，且可被环境变量覆盖", () => {
   assert.equal(DEFAULT_AGENT_VERSION, "1.60.3800.870")
   assert.equal(DEFAULT_PLATFORM_VERSION, "1.60.3800.92")
-  assert.equal(DEFAULT_OS_VERSION, "Windows-10-10.0.26200")
+  assert.equal(DEFAULT_OS_VERSION, "Windows-10-10.0.19045")
   assert.equal(clientVersion(), "1.60.3800.870")
   assert.equal(clientPlatformVersion(), "1.60.3800.92")
-  assert.equal(osVersion(), "Windows-10-10.0.26200")
+  if (process.platform === "win32") {
+    assert.match(osVersion(), /^Windows-(10|11)-10\.0\.\d+$/)
+  } else {
+    assert.equal(osVersion(), DEFAULT_OS_VERSION)
+  }
+})
+
+test("clientVersion 从 MarvisAgent 目录读取，不采用 MarvisHost 的应用版本", () => {
+  const root = mkdtempSync(join(tmpdir(), "marvis-agent-version-"))
+  const versionDir = join(root, "MarvisAgent", "1.60.9999.1")
+  mkdirSync(versionDir, { recursive: true })
+  writeFileSync(join(versionDir, "MarvisAgent.exe"), "")
+  const savedVersion = process.env.MARVIS_CLIENT_VERSION
+  const savedRoot = process.env.MARVIS_CLIENT_ROOT
+  try {
+    delete process.env.MARVIS_CLIENT_VERSION
+    process.env.MARVIS_CLIENT_ROOT = root
+    assert.equal(clientVersion(), "1.60.9999.1")
+  } finally {
+    if (savedVersion === undefined) delete process.env.MARVIS_CLIENT_VERSION
+    else process.env.MARVIS_CLIENT_VERSION = savedVersion
+    if (savedRoot === undefined) delete process.env.MARVIS_CLIENT_ROOT
+    else process.env.MARVIS_CLIENT_ROOT = savedRoot
+    rmSync(root, { recursive: true, force: true })
+  }
 })

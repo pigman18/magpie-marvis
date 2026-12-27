@@ -8,7 +8,8 @@ third-party work is included or adapted in this repository.
 - Project: MiraiHub
 - License: MIT
 - Copyright: Copyright (c) 2026 HanHan666666
-- Adapted file: `src/marvis/local-uskey.mjs`
+- Adapted file: `src/marvis/local-uskey.mjs` and its shared crypto primitives in
+  `src/marvis/uskey-crypto.mjs`
 - Reference used for porting: `src/marvis/local-uskey.mjs` in
   [facron2004/magpie-marvis](https://github.com/facron2004/magpie-marvis), a
   JavaScript port of MiraiHub's uskey signing algorithm.
@@ -16,7 +17,9 @@ third-party work is included or adapted in this repository.
 Only the pure-JavaScript device-ticket (`uskey`) signing algorithm and its
 constants were adapted. The integration into this plugin's fingerprint modes,
 qimei36 resolution, diagnostics, and request protocol is this project's own
-work.
+work. The official 524-character TLV layout in `src/marvis/official-uskey.mjs`
+was reverse-engineered from this project's own client captures; no vendor
+source code or binaries are included.
 
 The MiraiHub MIT license text follows:
 

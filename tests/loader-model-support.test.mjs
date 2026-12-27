@@ -226,8 +226,8 @@ test("内部槽位 main-auto 本身仍被接受（兼容旧配置），但显示
   }
 })
 
-test("TABLE 里 8 条槽位 / 显示名全部放行（当前正常的 8 个模型不许被闸掉）", async () => {
-  assert.equal(Object.keys(DISPLAY_BY_SLOT).length, 8)
+test("TABLE 里 11 条槽位 / 显示名全部放行（当前正常的 11 个模型不许被闸掉）", async () => {
+  assert.equal(Object.keys(DISPLAY_BY_SLOT).length, 11)
 
   const cases = []
   for (const [slot, display] of Object.entries(DISPLAY_BY_SLOT)) {

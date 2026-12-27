@@ -401,6 +401,252 @@ reasoning-all 分析）；直连结果：`C:/code/pigman18/_modelprint_compare/d
 
 结果文件：`C:/code/pigman18/_modelprint_compare/run-20261225/marvis-official/marvis-deepseek-v4.1-flash-official.json`。
 
+### 9.6 2026-12-27：官方 main-auto → router → external
+
+- 本次通过官方客户端抓包（51 条 `/v1/chat/completions`）：
+  - 主对话请求 `model=main-auto`，响应头 `Marvis-Actual-Model=deepseek-v4.1-flash-router`，
+    SSE body 的 `model=deepseek-v4.1-flash-external`。
+  - 记忆/辅助请求出现 `deepseek-v4-pro-external`、`memory-episode-content`、
+    `memory-episode-filing`、`conversation_title_model`；子 Agent 出现
+    `app-auto` / `file-auto` / `browser-auto` / `computer-auto` / `hy3-preview-agent-real`。
+  - 官方 `/v3/marvis_get_config` 的公开 `model_show_desc` 仅写
+    “Hy4.1 flash、Deepseek V4.1 flash”；`model_config` 的 `model.action.list`
+    当前返回 `models: []`，不暴露这些内部 ID。
+- 与历史指纹的关系：
+  - 12-19/12-20 的 `marvis/deepseek-v4.1-flash-official` 为 `err-maxtokens=router-validated`，
+    推理中文占比约 41%、rtok 中位 45，曾作为“可能接近 1214”的线索。
+  - 12-25 同一槽位变为 `err-maxtokens=accepted 10^9 (silently capped)`；这与历史
+    `deepseek-v4.1-flash-external` 的指纹特征一致，说明 official 的行为已经向 external 靠拢。
+- **当前判断（待复核）**：`deepseek-v4.1-flash-router` 更像上游路由层，不是独立权重；
+  官方主对话已由 `main-auto → router → external` 承接，旧 `official` 直接槽位可能被并入
+  router/external 池。`1017` / `1214` 是检查点/路由标签，不是 router 本身的模型 ID；
+  直接测 official 得到 1017 而不是 1214，与“落点变为 external 池”一致。
+- **未验证/混淆项**：12-25 测 official 时插件仍发送旧的 `clientVersion=1.60.3800.108`、
+  `osVersion=Windows-10-10.0.26200` 和 504 字符 local uskey；12-27 已修
+  `clientVersion` / `osVersion`，但尚未在冷却结束后对 `official` / `external` / `main-auto`
+  各做一次对照。因此“router 替代 official”目前是高概率判断，不是已证明的权重结论。
+- 下一步（需避开 4100404 冷却）：同一账号、同一时间窗口分别请求 `deepseek-v4.1-flash-official`、
+  `deepseek-v4.1-flash-external`、`main-auto` / `deepseek-v4.1-flash-router`，比较
+  `Marvis-Actual-Model`、`Marvis-Routed-Model` 和 14 项 modelprint 指纹。
+
+### 9.7 2026-12-27：纯 JS 524 后的模型 ID 探测
+
+环境：magpie 插件已切到 `MARVIS_USKEY_MODE=offline`；直接探测使用官方客户端抓包中的
+`main-auto` / `Marvis-Scene=agent_chat` / 524 uskey 那一组请求头（2026-12-27 17:14:48）
+作为账号来源（openid / accessToken / guid / qimei36），由插件 `llmHeaders()` 为每个候选模型
+重新生成 busInfo + 纯 JS 524 uskey。串行请求、间隔 5 秒，未出现 `4100404`。
+
+| 请求 model | HTTP | Marvis-Actual-Model | 响应体 model | 结论 |
+|---|---:|---|---|---|
+| `deepseek-v4-pro-external` | 200 | `deepseek-v4.1-flash-router` | `deepseek-v4.1-flash-h20` | 客户端真实槽位；路由到 h20 |
+| `deepseek-v4.1-flash-h20` | 200 | `deepseek-v4.1-flash-h20` | `deepseek-v4.1-flash-h20` | **新的可显式请求模型** |
+| `hy3-preview-agent-real` | 200 | `hy4-flash` | `hy4-flash` | Agent 槽位，落点 hy4-flash |
+| `venus-vision-llm` | 200 | `server:279790` | `server:279790` | 已知视觉槽位 |
+| `qwen-finetune-Dpo-router-1112` | 200 | `server:290773` | `default` | **新的可显式请求路由模型** |
+| `server:290773` | 400 | — | — | 不能作为请求 slot 直接请求（4130001） |
+| `deepseek-v4-pro-202606` | 400 | — | — | 已下线 / 不可用（4130001） |
+| `deepseek-v4-flash-ga-260731` | 400 | — | — | 已下线 / 不可用（4130001） |
+| `app-auto` | 0 | — | — | `fetch failed`，本次未验证 |
+
+本地 magpie 网关（插件账号 + offline 524）请求 `marvis/auto`：HTTP 200，插件日志
+`[marvis-served] actual=server:290773 routedModel=qwen-finetune-Dpo-router-1112 routed=true level=2`
+（2026-12-27 20:03:34）。即本地 `auto` 本次落在 `server:290773`，routed model 为
+`qwen-finetune-Dpo-router-1112`。
+
+结论：
+- 新增确认可显式请求：`deepseek-v4.1-flash-h20`、`qwen-finetune-Dpo-router-1112`；
+  `deepseek-v4-pro-external` 是客户端真实槽位，落点可为 router / h20 / hy4-flash / volcengine。
+- `server:290773` 是内部实际模型，不能直接作为请求 slot；`qwen-finetune-Dpo-router-1112`
+  可以请求并落到它。
+- 以上只是“可请求”与本次落点；2026-12-27 已把 `deepseek-v4-pro-external` 与
+  `deepseek-v4.1-flash-h20` 加入插件模型表（11 条），并补充实测两者都支持图片与工具调用。
+
+### 9.8 2026-12-27：槽位模型 14 项指纹（客户端头 + offline 524）
+
+条件：magpie 保持 `MARVIS_USKEY_MODE=offline`；直连 `BASE_V1`，账号字段来自官方客户端抓包
+（`main-auto` / `agent_chat` / 524 请求头），每个探针由插件 `llmHeaders()` 重新生成
+busInfo + 纯 JS 524 uskey。1 lane、每个上游请求前 5 秒，单模型跑 14 项（跳过 cap）；
+全程未出现 `4100404`。原始结果：
+`C:/code/pigman18/_modelprint_compare/run-20261227/`（`summary.md` + 每模型 JSON）。
+
+| 模型 | tok en/zh/code/emoji | template | err-maxtokens | lp-geometry |
+|---|---|---|---|---|
+| `deepseek-v4.1-flash-official` | 49/53/62/83 | +31 | accepted 10^9 | δ=0.14 span=0.25 |
+| `deepseek-v4.1-flash-external` | 49/53/62/83 | +31 | accepted 10^9 | δ=0.30 span=0.23 |
+| `deepseek-v4.1-flash-router` | 49/53/62/83 | +31 | accepted 10^9 | δ=0.40 span=0.19 |
+| `main-auto` | 49/31/62/72 | +31 | router-validated | logprobs-unsupported |
+| `deepseek-v4-flash-volcengine` | 49/53/62/83 | +84 | accepted 10^9 | δ=0.26 span=0.37 |
+| `hy4` | 48/49/63/82 | +22 | accepted 10^9 | logprobs-unsupported |
+| `hy4-flash` | 48/49/63/82 | +22 | accepted 10^9 | logprobs-unsupported |
+| `hunyuan-turbos-vision` | 47/50/62/90 | +5 | accepted 10^9 | logprobs-unsupported |
+| `venus-vision-llm` | 47/51/63/92 | +13 | router-validated | δ=0.68 span=0.86 |
+| `deepseek-v4.1-flash-h20` | 49/53/62/83 | **+5** | **router-validated** | δ=0.47 span=0.21 |
+| `deepseek-v4-pro-external` | 49/53/62/83 | **+5** | **router-validated** | δ=0.60 span=0.24 |
+| `qwen-finetune-Dpo-router-1112` | 47/51/63/92 | +11 | router-validated | logprobs-unsupported |
+| `hy3-preview-agent-real` | 48/49/63/82 | +25 | accepted 10^9 | logprobs-unsupported |
+
+判读（单轮、每探针 1 次采样，只能作线索）：
+
+- **DeepSeek 家族分成两组**：`official` / `external` / `router` 都是 template `+31` +
+  `accepted 10^9`；`h20` / `pro-external` 都是 template `+5` + `router-validated`。
+  同一组内（official/external/router 或 h20/pro）只差 lp-geometry 的 δ 与响应头，
+  单次采样不足以区分权重；组间差异才是稳定的。
+  后者的 tokenizer 四项与本地 raccoon 1017/1214 记录相同、template 也同为 `+5`，但
+  err-code-family / logprobs 与那些记录不一致，**不能据此认定同权重**；只能确认它们与当前
+  official/external 池不同。注意：公开 `DeepSeek-V4.1-Flash-1017` 与 `-1214` 的
+  tokenizer/config 文件指纹本身是相同的（见 9.9），不能拿这些服务端探针值去反推公开权重。
+- `official` 本轮与 12-19 的 `external` 行为一致（`+31` / `accepted 10^9`），而 12-19 的
+  `official` 曾是 `+31` / `router-validated`；与 9.6 “official 向 external 池靠拢”一致。
+  本轮三个 DeepSeek 槽位的 logprobs 都变成可返回（δ 0.14/0.30/0.40），此前多为 unsupported，
+  这是端点/包装能力变化，不等于权重变化。
+- `main-auto` 单轮内 tokenizer 出现 `49/31/62/72` 混合值，直接证明它按请求动态路由到不同模型；
+  **不能把 main-auto 的 14 项当成单一模型指纹**。
+- Hunyuan 家族：`hy4` / `hy4-flash` 均为 `48/49/63/82` + `+22`；`hy3-preview-agent-real`
+  tokenizer 相同但 template `+25`；`hunyuan-turbos-vision` 是另一组 `47/50/62/90` + `+5`。
+- Qwen/视觉：`venus-vision-llm` 与 `qwen-finetune-Dpo-router-1112` 的 tokenizer 都是
+  `47/51/63/92`，但 template 分别是 `+13` / `+11`，且 venus 的 logprobs 可返回、qwen-finetune
+  为 unsupported；两者是同一分词器家族下的不同部署。
+- `deepseek-v4-flash-volcengine` 本轮 13/14 可用（缺 net-pathsplit），template `+84`、
+  finish `stop`，与 12-19 的 `+84` / `stop · stop` 一致，和 V4.1 Flash 的 `+31` / `+5` 明显不同。
+- 缺失项（network error / 500 / logprobs 0）均是本次端点行为，不是“模型不存在”；
+  `hy4-flash`、`main-auto`、`router` 等有 1–3 项缺失，判读时按“未测到”处理。
+
+### 9.9 2026-12-27 全网核对：公开 1017/1214 的文件指纹
+
+起因：9.3/9.4 记录了 raccoon / opencode / loomy 的 `1214` / `1017` 服务端探针值，容易被误读成
+“公开 DeepSeek-V4.1-Flash 1017/1214 的指纹”。核对后需要把两者分开：
+
+- Hugging Face 上 `deepseek-ai/DeepSeek-V4.1-Flash-1017` 与
+  `deepseek-ai/DeepSeek-V4.1-Flash-1214` 两个仓库都存在；本次直接下载两个仓库的
+  `tokenizer.json` 和 `config.json` 计算 MD5，结果**两版完全相同**：
+  - `tokenizer.json`：`8a8245dc7f6c6bfcb0684a4be4e17217`（6,367,257 字节，BPE，1,283 个 added tokens）
+  - `config.json`：`e1e4964ca281289b9bc74de57a7ebcf5`（3,311 字节）
+  - 两份 config 的 `architectures=DeepseekV41ForCausalLM`、`model_type=deepseek_v41`，
+    `text_config`：vocab 129,280 / 40 层 / hidden 5,120 / 64 heads；`vision_config` 32 层 / 1,024。
+- 进一步用 Hugging Face 的 tree API 比较文件哈希（未下载 510 GB 权重）：
+  - `tokenizer.json` / `config.json` / `tokenizer_config.json` 的 git blob OID 两版相同；
+  - `chat_template.jinja` **不同**（1017 `35b5c611…`，1214 `5498381d…`）；
+  - 48 个 `*.safetensors` **全部 48 个哈希都不同**（0/48 相同）。
+  即 tokenizer/config 相同，权重和 chat template 不同。
+- DeepSeek 官方更新页确认：`DeepSeek-V4.1-Flash-1214` 是 1017 的迭代版，官方网页/APP/API 的
+  `deepseek-flash` 已切到 1214，并列出 Terminal Bench、SWE-sweep、OSWorld 等提升；未提 tokenizer 变化。
+- `KaranocaVe/magpie-fingerprint` 是 Magpie 内的 UI 包装；实际指纹数据来自
+  `Ikaleio/lm-detector`（现重定向到 `Ikaleio/dubias`）的 `lmfpd` 参考库。后者是**数字指纹**：
+  36 条固定挑战、每条让模型写约 300 个 1–355 的整数，抽出 429 维特征，参考库 90 个模型。
+  `data/unified_reference.jsonl` 里确有 `deepseek-v4.1-flash-1017` 与 `-1214` 两个批次，但：
+  - 1017 批次（2026-10-17）请求的 model 是 `deepseek/deepseek-v4.1-flash`，
+    36/36 条 `response_model` 也是 `deepseek/deepseek-v4.1-flash`；
+  - 1214 批次（2026-12-14）请求的 model 是 `deepseek/deepseek-v4.1-flash-1017`，
+    36/36 条 `response_model` 也是 `deepseek/deepseek-v4.1-flash-1017`。
+  即参考库里的“1214”批次**没有被 provider 确认为 1214**，实际样本报告的是 1017；
+  用该库自评会得到 1214 概率≈1，但这是“用同一批样本训练再自评”的循环，不是独立证据。
+- `unclecode/modelprint` 仓库的 `fingerprints/index.json` 目前不包含 1017/1214；
+  其 `deepseek/deepseek-v4-flash`（SiliconFlow pinned）记录才是 `49/53/62/83`、template `+5`/`+84`
+  等服务端值（受 provider 模板影响）。
+- 结论：
+  - **公开 1017/1214 的 tokenizer/config 文件指纹相同**；差异在权重（48/48 safetensors 哈希不同）
+    与 `chat_template.jinja`，以及官方 1214 更新说明中的能力/训练变化。
+  - 9.3/9.4 的 raccoon/opencode/loomy 1214/1017 数值是**对应网关的服务端探针指纹**，不是
+    “公开权重指纹”；其中 loomy 的 `56/52/73/102` 已明确是网关自算 usage 的伪影。
+  - `lm-detector` 的数字指纹批次虽然把 1017/1214 分成两类，但 1214 批次实际请求/回报的都是 1017，
+    不能当作可信的 1214 指纹。
+  - 不能用 `49/53/62/83`、`+5`、`56/52/73/102` 或 lm-detector 的 1214 类把某个端点认定为
+    公开 1017 或 1214；判定权重版本只能靠权重文件哈希或受控的行为评测。
+
+来源：Hugging Face 两个模型仓库（API/raw 文件与 tree 哈希）、DeepSeek 官方更新页、
+`unclecode/modelprint` 仓库 README 与 `fingerprints/`、`KaranocaVe/magpie-fingerprint`、
+`Ikaleio/dubias`（原 `lm-detector`）的 `data/unified_reference.jsonl` 与 `data/unified_bank.json`。
+
+### 9.10 2026-12-27：网关上 volcengine / loomy 的 1214 模型指纹
+
+经本机 magpie 网关 `http://127.0.0.1:3425/v1` 串行跑 14 项（`--lanes 1 --delay 5000`），
+两个模型均 14/14 有值：
+
+| probe | volcengine/deepseek-v4.1-flash-1214 | loomy/deepseek-v4.1-flash-1214 |
+|---|---|---|
+| tok en/zh/code/emoji | 49/53/62/83 | 49/53/62/83 |
+| template-offset | +31 (delta 7) | +31 (delta 7) |
+| err-temperature | accepts 2.0 | accepts 2.0 |
+| err-maxtokens | accepted 10^9 | accepted 10^9 |
+| err-code-family | no upstream error | no upstream error |
+| finish-vocab | stop · length | stop · length |
+| net-region | no-router-metadata | no-router-metadata |
+| net-genrecord | no-generation-ledger | no-generation-ledger |
+| net-headerdna | xreq:… | id:chatcmpl-as-tc |
+| net-pathsplit | no-upstream-reject-path | no-upstream-reject-path |
+| lp-geometry | δ=0.46 · span=0.31 · k=10 | logprobs-unsupported |
+
+判读：
+
+- 两者都是 `49/53/62/83` + template `+31` + `accepted 10^9`，与 marvis 当前
+  `official` / `external` / `router` 的 serving 指纹组一致，不是 h20 / pro-external 的
+  `+5` / `router-validated` 组。
+- loomy 本次数值（`49/53/62/83`、`+31`、`accepted 10^9`）与 2026-12-20 记录的 loomy 1214
+  （`56/52/73/102`、`+21`）明显不同：loomy 的渠道/包装在这段时间发生了变化，旧记录不能当当前指纹。
+- 这些仍是**服务端探针值**，只能说明“DeepSeek V4.1 Flash 家族 + 哪类 serving 包装”，
+  不能证明权重就是公开 1017 或 1214。
+- 结果目录：`C:/code/pigman18/_modelprint_compare/run-20261227-gateway/`（`summary.md` 与两模型 JSON）。
+
+### 9.11 2026-12-27：网关复测 marvis official / external / router
+
+经本机 magpie 网关（offline 524 + 插件账号）串行 14 项，`--lanes 1 --delay 5000`：
+
+| probe | marvis/official | marvis/external | marvis/router |
+|---|---|---|---|
+| tok en/zh/code/emoji | 49/53/62/83 | 49/53/62/83 | 49/53/62/83 |
+| template-offset | +31 | +31 | **+5** |
+| err-temperature | accepts 2.0 | accepts 2.0 | accepts 2.0 |
+| err-maxtokens | accepted 10^9 | accepted 10^9 | **router-validated** |
+| err-code-family | no upstream error | no upstream error | no upstream error |
+| finish-vocab | stop · length | stop · length | stop · length |
+| net-region / genrecord / headerdna | 无 / 无 / `id:chatcmpl-` | 同左 | 同左 |
+| net-pathsplit | no-upstream-reject-path | same | same |
+| lp-geometry | logprobs-unsupported | logprobs-unsupported | logprobs-unsupported |
+
+对比 9.8 的直连结果（客户端账号头 + offline 524）：
+
+- 网关 `official` / `external` 的 14 项**完全相同**（`+31` / `accepted 10^9` / lp unsupported）；
+  9.8 直连时两者是 `+31` / `accepted 10^9` 但 lp 可返回（δ=0.14 / 0.30）。
+- 网关 `router` 变成 `+5` / `router-validated` / lp unsupported；9.8 直连时是
+  `+31` / `accepted 10^9` / lp 可返回（δ=0.40）。
+- 结论：同一 slot 在“网关插件账号”和“客户端账号直连”下拿到的 serving 指纹不同；
+  本轮网关日志可见 actual 落点为 `deepseek-v4.1-flash-external` / `deepseek-v4.1-flash-router`
+  （日志没有 slot 字段，不能逐条归属）。
+  不能把任意一组的 14 项当成该模型权重的固定指纹；记录必须带账号/路径/日期。
+- 结果目录：`C:/code/pigman18/_modelprint_compare/run-20261227-gateway-marvis/summary.md`。
+
+### 9.12 2026-12-27：直连客户端账号复测 official / external / router
+
+条件：不经过 magpie 网关，使用官方客户端抓包的账号头（openid / accessToken / guid / qimei36）
++ 插件 `llmHeaders()` 每个探针重新生成 busInfo + offline 524；`--lanes 1 --delay 5000`。
+
+| probe | official | external | router |
+|---|---|---|---|
+| tok en/zh/code/emoji | 49/53/62/83 | 49/53/62/83 | 49/53/62/83 |
+| template-offset | +31 | +31 | **+5** |
+| err-maxtokens | accepted 10^9 | accepted 10^9 | **router-validated** |
+| err-code-family | no upstream error | no upstream error | no upstream error |
+| finish-vocab | stop · length | stop · length | stop · length |
+| net-headerdna | none-visible | none-visible | id:chatcmpl- |
+| net-pathsplit | 500 | 500 | no-upstream-reject-path |
+| lp-geometry | δ=0.10 span=0.09 | δ=0.23 span=0.32 | δ=0.56 span=0.39 |
+
+与 9.8 的上一次直连（同一账号头/路径）对比：
+
+- official：仍是 `+31` / `accepted 10^9`，lp δ 从 0.14 变 0.10（单次采样波动）。
+- external：仍是 `+31` / `accepted 10^9`，lp δ 从 0.30 变 0.23。
+- **router：从 `+31` / `accepted 10^9`（δ=0.40）变成 `+5` / `router-validated`（δ=0.56）**，
+  与 9.11 网关结果一致。
+
+结论：
+
+- `official` / `external` 稳定落在 `+31` / `accepted 10^9` 服务组；lp 是否可返回取决于路径/账号
+  （直连可返回，网关 unsupported）。
+- `router` **不是稳定的单一后端**：两次直连一次是 `+31` / `accepted 10^9`，一次是
+  `+5` / `router-validated`，会落到不同服务组；这解释了网关和直连“对不上”的一部分现象。
+- 仍不能把这些 serving 指纹当作公开 1017/1214 的权重指纹；只能说明路由/包装落点。
+- 结果目录：`C:/code/pigman18/_modelprint_compare/run-20261227-direct-marvis/summary.md`。
+
 ---
 
 ## 10. 局限与未验证

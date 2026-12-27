@@ -9,7 +9,8 @@
 //   1. Magpie 的模型键 / id / name 必须是显示名，不能是内部槽位名 `main-auto`
 //   2. `main-auto` 只允许作为上游 `apiId` / `api.id`
 //   3. denylist 条目必须被清除，不得静默改成其他模型
-//   4. 0.4.0 新表 8 条：auto / DeepSeek 4.1 ×2 / DeepSeek 4 flash / hy4 / hy4-flash /
+//   4. 当前新表 11 条：auto / DeepSeek 4.1 系列（official/external/router/h20）/
+//      DeepSeek 4 pro external / DeepSeek 4 flash / hy4 / hy4-flash /
 //      HY-Vision-2.0-instruct / qwen3-vision
 
 import test from "node:test"
@@ -87,16 +88,19 @@ test("denylist 之外的手工槽位保留：TABLE 是展示目录，不是可�
   assert.deepEqual(Object.keys(defaults).sort(), defaultKeys)
 })
 
-// ── 2. 新 8 条模型表 / 显示名 / 槽位归一 ─────────────────────────
+// ── 2. 新 11 条模型表 / 显示名 / 槽位归一 ─────────────────────────
 
-test("默认表 8 条，显示名与槽位对应正确", () => {
-  assert.equal(defaultKeys.length, 8)
+test("默认表 11 条，显示名与槽位对应正确", () => {
+  assert.equal(defaultKeys.length, 11)
   assert.deepEqual(defaultKeys, [
     "HY-Vision-2.0-instruct",
     "auto",
     "deepseek-v4-flash-volcengine",
+    "deepseek-v4-pro-external",
     "deepseek-v4.1-flash-external",
+    "deepseek-v4.1-flash-h20",
     "deepseek-v4.1-flash-official",
+    "deepseek-v4.1-flash-router",
     "hy4",
     "hy4-flash",
     "qwen3-vision",
@@ -203,11 +207,14 @@ test("mergeModels 不会把旧数字下标 key 归一成模型（无可用名字
 
 // ── 推理挡位 ─────────────────────────────────────────────────────
 
-test("带 reasoning 的 6 条模型声明 low/high/max 三挡；HY-Vision / qwen3-vision 不声明", () => {
+test("带 reasoning 的 9 条模型声明 low/high/max 三挡；HY-Vision / qwen3-vision 不声明", () => {
   const withVariants = [
     "auto",
+    "deepseek-v4-pro-external",
     "deepseek-v4.1-flash-external",
+    "deepseek-v4.1-flash-h20",
     "deepseek-v4.1-flash-official",
+    "deepseek-v4.1-flash-router",
     "deepseek-v4-flash-volcengine",
     "hy4",
     "hy4-flash",
@@ -231,11 +238,14 @@ test("带 reasoning 的 6 条模型声明 low/high/max 三挡；HY-Vision / qwen
   }
 })
 
-test("能力表：前 5 个 vision+tools+reasoning；volcengine 纯文本；HY-Vision 仅 vision；qwen3-vision vision+tools 无 reasoning", () => {
+test("能力表：前 8 个 vision+tools+reasoning；volcengine 纯文本；HY-Vision 仅 vision；qwen3-vision vision+tools 无 reasoning", () => {
   for (const name of [
     "auto",
+    "deepseek-v4-pro-external",
     "deepseek-v4.1-flash-external",
+    "deepseek-v4.1-flash-h20",
     "deepseek-v4.1-flash-official",
+    "deepseek-v4.1-flash-router",
     "hy4",
     "hy4-flash",
   ]) {
@@ -262,7 +272,7 @@ test("能力表：前 5 个 vision+tools+reasoning；volcengine 纯文本；HY-V
 test("expectedServedModel：main-auto 动态返回 null，显式槽位返回槽位名，未知原样返回", () => {
   assert.equal(expectedServedModel("main-auto"), null)
   assert.equal(SERVED_BY_SLOT["main-auto"], null)
-  assert.deepEqual([...MAIN_AUTO_ROUTES], ["deepseek-v4.1-flash-external", "server:290773"])
+  assert.deepEqual([...MAIN_AUTO_ROUTES], ["deepseek-v4.1-flash-router", "deepseek-v4.1-flash-external", "server:290773"])
   assert.equal(expectedServedModel("deepseek-v4.1-flash-external"), "deepseek-v4.1-flash-external")
   assert.equal(expectedServedModel("hy4-flash"), "hy4-flash")
   assert.equal(expectedServedModel("hunyuan-turbos-vision"), "hunyuan-turbos-vision")

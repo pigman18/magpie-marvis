@@ -5,7 +5,7 @@
 //   推理   /v1/chat/completions   （OpenAI 兼容，不需要 UAL 签名）
 //   业务   /v3/*                  （钱包、用户信息；需要 md5 签名）
 //
-// ⚠ 0.4.0 模型表对应 Marvis 1.60.3800.x 客户端的公共槽位（8 条）。
+// ⚠ 模型表对应当前 Marvis 1.60.3800.x 客户端的公共槽位 + 已实测可请求槽位（11 条）。
 //   `model` 字段填的是**槽位名**，服务端再路由到真实模型
 //   （例：`main-auto` 按难度动态路由到 `deepseek-v4.1-flash-external` 或 `server:290773`）。
 //   响应头 `Marvis-Actual-Model` / `Marvis-Routed-Model` 与响应体 `model` 才是实际模型。
@@ -87,12 +87,21 @@ const DEFAULT_OUTPUT = 32_000
  *   · 其余是显式槽位，槽位名即上游模型名
  *
  * 0.4.0 不再保留旧 18 槽位表、旧数字下标别名、旧显示名别名：这些属于旧 single 协议，
- * 与新客户端 1.60.3800.x 的模型表不一致。
+ * 与新客户端 1.60.3800.x 的模型表不一致。2026-12-27 起补入实测可请求的
+ * `deepseek-v4-pro-external` 与 `deepseek-v4.1-flash-h20`。
  */
 const TABLE = [
   // 优先派遣：deepseek-v4.1-flash-official（同时是 DEFAULT_MODEL）；其余按稳定顺序排列
   ["deepseek-v4.1-flash-official", "deepseek-v4.1-flash-official", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
   ["deepseek-v4.1-flash-external", "deepseek-v4.1-flash-external", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
+  // 2026-12-27 抓包：官方主对话 main-auto 的响应头实际为 deepseek-v4.1-flash-router，
+  // SSE body model 为 deepseek-v4.1-flash-external。router 是路由标签；能力暂按 V4.1 Flash
+  // 家族声明，作为可验证槽位暴露，后续再用图片/推理探针单独确认。
+  ["deepseek-v4.1-flash-router", "deepseek-v4.1-flash-router", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
+  // 2026-12-27 实测：pro-external 是官方客户端真实槽位（落点 router/h20/hy4-flash/volcengine）；
+  // h20 是可直接请求的真实模型。两者 vision 与 tools 已直连实测通过，reasoning 按 V4.1 Flash 家族声明。
+  ["deepseek-v4-pro-external", "deepseek-v4-pro-external", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
+  ["deepseek-v4.1-flash-h20", "deepseek-v4.1-flash-h20", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
   ["main-auto", "auto", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
   ["deepseek-v4-flash-volcengine", "deepseek-v4-flash-volcengine", 1_000_000, { reasoning: true, tools: true, efforts: ["low", "high", "max"] }],
   ["hy4", "hy4", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
@@ -168,8 +177,9 @@ export const SLOT_BY_DISPLAY = Object.freeze(
   Object.fromEntries(TABLE.map(([slot, name]) => [name, slot])),
 )
 
-/** `main-auto` 动态路由的已知落点（仅文档/诊断参考，不代表只有这两个） */
+/** `main-auto` 动态路由的已知落点（仅文档/诊断参考，不代表只有这些） */
 export const MAIN_AUTO_ROUTES = Object.freeze([
+  "deepseek-v4.1-flash-router",
   "deepseek-v4.1-flash-external",
   "server:290773",
 ])

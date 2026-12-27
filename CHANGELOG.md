@@ -3,6 +3,26 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 格式与规矩见 [UPDATING.md](./UPDATING.md)。
 
+## 0.4.8 — 2026-12-28
+
+**新增（官方 524 uskey 链路 + 纯 JS 离线 524）**
+
+- 默认 `MARVIS_USKEY_MODE=auto` 改为先走官方沙箱链路：`sandbox_launcher.exe` + 名为 `MarvisAgent.exe` 的 helper + `busiid=7800255` 现签 524 字符 uskey；helper 会把 SDK `common_params.guid` 对齐账号 guid，拒绝空 qimei 与非 524 结果；沙箱不可用时优先回落纯 JS 离线 524，再失败才回落旧 504。
+- 新增 `offline`（`js`/`js524` 别名）模式：按已还原的官方 336 字节 TLV 布局纯 JS 现签 524，不加载 DLL、不启动 sandbox，只需要 `qimei36` + 本次请求的 busInfo；`official`/`native` 强制沙箱，`local` 保留旧 504。`appVersion` 默认读注册表 `HKCU\Software\Tencent\Marvis\Version`（`1.60.38.12`），可用 `MARVIS_APP_VERSION` 覆盖。2026-12-27 单次实测：offline 524 经 magpie 请求 `deepseek-v4.1-flash-official` 返回 HTTP 200。
+- `Ual-Access-MarvisExt.qimei36` 改为使用实际出票的 qimei（与 uskey 内嵌值一致，不再出现头与票不一致）；补齐官方请求头 `X-Stainless-Raw-Response: true` 与 `X-Stainless-Read-Timeout: 600.0`。
+
+**模型表（8 → 11 个槽位）**
+
+- 新增 `deepseek-v4.1-flash-router`（官方 `main-auto` 实际路由标签）、`deepseek-v4-pro-external`（客户端真实槽位）与 `deepseek-v4.1-flash-h20`；后两者的 vision 与 tools 已直连实测通过。模型表相关测试同步更新为 11 条。
+
+**修复**
+
+- `clientVersion` 改为读取 `MarvisAgent\<版本>` 目录（如 `1.60.3800.870`），不再误用 `MarvisHost.log` 中作为应用版本的 `clientVersion`；`osVersion` 改为读取当前 Windows 系统 release（fallback `Windows-10-10.0.19045`），可用 `MARVIS_OS_VERSION` 覆盖。
+
+**文档 / 测试**
+
+- 更新 README、FIX-4100404、THIRD-PARTY 与模型指纹方法文档（离线 524 字节级复现、11 个槽位、`official`/`external`/`router` 指纹、公开 1017/1214 的 tokenizer/config 同哈希与权重差异）；新增 offline 524、官方沙箱链路与模型表测试。
+
 ## 0.4.7 — 2026-12-25
 
 **文档（补充 Linux 设备凭证风控警示）**
