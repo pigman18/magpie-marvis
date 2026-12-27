@@ -28,8 +28,10 @@
 import { createHash, randomUUID } from "node:crypto"
 import { ACCESS_KEY, BUSINESS_ID, CLIENT, BROWSER_UA, BASE, DEFAULT_MODEL } from "../context.mjs"
 import {
-  getUskey,
+  getUskeyTicket,
   qimei36Of,
+  uskeyMode,
+  officialUskeyReady,
   clientVersion,
   clientPlatformVersion,
   osVersion,
@@ -160,20 +162,28 @@ export async function marvisExt(acct, identity) {
   const agentVer = String(identity.clientVersion || clientVersion()).trim() || clientVersion()
   const platformVer =
     String(identity.clientPlatformVersion || clientPlatformVersion()).trim() || clientPlatformVersion()
-  // 面板里填写的 qimei36（36 位 hex）优先于自动读取客户端；无效/留空时沿用 qimei36Of()
-  const forcedQimei = /^[0-9a-f]{36}$/i.test(String(identity.qimei36 || ""))
+  // 面板里填写的 qimei36（36 位 hex）只用于纯 JS 本地签名；
+  // 官方沙箱链路会用本机客户端真实 qimei 现签 uskey，此时头部必须跟 uskey 保持一致，
+  // 不能再用面板 / MARVIS_QIMEI36 覆盖成别的设备。
+  const rawForced = /^[0-9a-f]{36}$/i.test(String(identity.qimei36 || ""))
     ? String(identity.qimei36).toLowerCase()
     : ""
-  const uskey = await getUskey(identity.busInfo, agentVer, {
+  // 只有 auto/official 且官方 sandbox 真的会跑时，qimei 才必须由 sandbox 里的 SDK 决定；
+  // offline 模式是纯 JS 现签，header 必须跟面板 / MARVIS_QIMEI36 用同一个值。
+  const mode = uskeyMode()
+  const sandboxWillRun = (mode === "auto" || mode === "official") && officialUskeyReady()
+  const forcedQimei = sandboxWillRun ? "" : rawForced
+  const ticket = await getUskeyTicket(identity.busInfo, agentVer, {
     guid: acct?.guid ?? "",
     login_openid: acct?.openid ?? "",
     login_type: CHAT_LOGIN_TYPE,
   }, forcedQimei)
   const ext = {
-    qimei36: forcedQimei || qimei36Of(),
+    // 必须用出票实际使用的 qimei：sandbox 可能用本机真实值，offline / local 可能用面板值。
+    qimei36: ticket.qimei36 || forcedQimei || qimei36Of({ ignoreEnv: sandboxWillRun }),
     osVersion: String(identity.osVersion || osVersion()).trim() || osVersion(),
     guid: acct?.guid ?? "",
-    uskey,
+    uskey: ticket.uskey,
     nonce: identity.nonce,
     reqScene: identity.reqScene ?? DEFAULT_REQ_SCENE,
     taskType: String(identity.taskType || DEFAULT_TASK_TYPE).trim() || DEFAULT_TASK_TYPE,
@@ -209,6 +219,8 @@ export async function llmHeaders(acct, opts = {}) {
     "X-Stainless-Runtime-Version": "3.11.9",
     "X-Stainless-Async": "async:asyncio",
     "X-Stainless-Retry-Count": "0",
+    "X-Stainless-Raw-Response": "true",
+    "X-Stainless-Read-Timeout": "600.0",
     Authorization: "Bearer placeholder",
     "Ual-Access-Openid": acct.openid,
     "Ual-Access-Access-Token": acct.accessToken,

@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "recordedAt": "2026-12-27T05:59:33.778Z",
+  "platformVersion": "1.60.3800.108",
+  "agentVersion": "1.60.3800.108",
+  "native": {
+    "beacon_napi.node": {
+      "size": 3727920,
+      "md5": "db1b94cf67a422233e4b3128e9d5f119",
+      "sha256": "d0d4d0e8eab5e55222ecd6e4dff636434d0d807e6d05a33ad17cd53b715a1589"
+    },
+    "qimei.dll": {
+      "size": 944760,
+      "md5": "51d479b04610126010143fb1f843819e",
+      "sha256": "cbf79f4f44ccbe6c009947d916dddd1ea136892683d54a7ec4d5dae6d9ae89c4"
+    },
+    "beacon_sdk.dll": {
+      "size": 2676272,
+      "md5": "25b8163a05a73c1c894d6370ef37fe7d",
+      "sha256": "5c6dfe6042fea95d82f20837394377493e1f30927d031912223eb19af504dd9e"
+    },
+    "beacon_wrapper.dll": {
+      "size": 3670056,
+      "md5": "f1c6b250b13647cc7eab4426c5dd36ac",
+      "sha256": "a4e99d474df46bd8f882cf46ceca24ceab22e1471888f95d64fdf78827b85782"
+    }
+  },
+  "client": {
+    "Marvis.exe": {
+      "size": 246348840,
+      "md5": "d21279d4cf5d29f308ac347a876bc173",
+      "sha256": "97a28e5fbd6a648612c6bd7225d1fd98599c21463996c63b348194b1611a23b6"
+    }
+  }
+}

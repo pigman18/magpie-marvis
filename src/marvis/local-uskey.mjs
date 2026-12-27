@@ -9,19 +9,11 @@
 // 见 tests/local-uskey.test.mjs 的固定向量。
 //
 // ⚠ 这是本地设备指纹算法，不是 UAL 业务签名；它不做网络请求。
+// ⚠ 504 是**非沙箱旧结构**；官方客户端在 sandbox 里是 524（见 official-uskey.mjs）。
+//   默认 auto 只在纯本地兜底时用本文件。
 
-import { createCipheriv, createHash, randomBytes } from "node:crypto";
-
-const K_AES = Buffer.from("b3641ea93bf54cf4338bcd6c20121641", "hex");
-const K_TEA = Buffer.from("b3641ea93bf54cf4338bcd6c20164178", "hex");
-const C_CONST = Buffer.from("b3641e533bf54534358bcd6520111645", "hex");
-
-const ALPHA = "CDABEFIJHGKLOPMNQRSTWXUVYZabecdfighlmjpqknouyzvrstwx0312546978+/";
-const STD = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-const REV = {};
-for (let i = 0; i < 64; i++) REV[STD[i]] = ALPHA[i];
-
-const DELTA = 0x9e3779b9;
+import { createHash, randomBytes } from "node:crypto";
+import { sealUskeyStream } from "./uskey-crypto.mjs";
 
 // 320 字节 TLV 模板；运行时会覆写长度、busid、qimei36、md5(busInfo)、毫秒时间、
 // blob、rnd8 与周计数 JSON，其余字段保留模板值。
@@ -46,47 +38,6 @@ const STREAM_FLAG = 0x5a;
 
 export const USKEY_LENGTH = 504;
 
-function teaEncryptBlock(w0, w1, k) {
-  let s = DELTA >>> 0;
-  for (let i = 0; i < 16; i++) {
-    w0 = (w0 + ((((w1 << 4) >>> 0) + k[0]) ^ ((w1 + s) >>> 0) ^ (((w1 >>> 5) + k[1]) >>> 0))) >>> 0;
-    w1 = (w1 + ((((w0 << 4) >>> 0) + k[2]) ^ ((w0 + s) >>> 0) ^ (((w0 >>> 5) + k[3]) >>> 0))) >>> 0;
-    s = (s + DELTA) >>> 0;
-  }
-  return [w0 >>> 0, w1 >>> 0];
-}
-
-function teaBlock(block8, key) {
-  const k = [key.readUInt32BE(0), key.readUInt32BE(4), key.readUInt32BE(8), key.readUInt32BE(12)];
-  const [w0, w1] = teaEncryptBlock(block8.readUInt32BE(0), block8.readUInt32BE(4), k);
-  const out = Buffer.alloc(8);
-  out.writeUInt32BE(w0 >>> 0, 0);
-  out.writeUInt32BE(w1 >>> 0, 4);
-  return out;
-}
-
-function xorBuf(a, b) {
-  const out = Buffer.alloc(a.length);
-  for (let i = 0; i < a.length; i++) out[i] = a[i] ^ b[i % b.length];
-  return out;
-}
-
-function teaDualfeedback(data, key = K_TEA) {
-  if (data.length % 8) throw new Error(`tea_dualfeedback 需 8 字节对齐: ${data.length}`);
-  const out = Buffer.alloc(data.length);
-  let sPrev = Buffer.alloc(8);
-  let cPrev = Buffer.alloc(8);
-  for (let i = 0; i < data.length; i += 8) {
-    const chunk = data.subarray(i, i + 8);
-    const s = xorBuf(chunk, cPrev);
-    const c = xorBuf(teaBlock(s, key), sPrev);
-    c.copy(out, i);
-    sPrev = s;
-    cPrev = c;
-  }
-  return out;
-}
-
 function bcdSeconds(sec) {
   const s = String(Math.trunc(sec)).padStart(10, "0");
   if (s.length !== 10) throw new Error(`秒数必须是 10 位: ${sec}`);
@@ -101,13 +52,6 @@ function buildWeekJson(sec, count = 19, exe = WEEK_EXE) {
     `"2":${Math.trunc(sec)},"3":3,"4":1,"5":0,"6":0,"7":0,"8":"${exe}"}`;
   const out = Buffer.from(text, "utf8");
   if (out.length !== JSON_BYTES) throw new Error(`周计数 JSON 必须 ${JSON_BYTES} 字节，实际 ${out.length}`);
-  return out;
-}
-
-function b64CustomEncode(raw) {
-  const std = raw.toString("base64");
-  let out = "";
-  for (const ch of std) out += REV[ch] ?? ch;
   return out;
 }
 
@@ -138,15 +82,6 @@ function buildStream(tlv, { head8, flag } = {}) {
   return Buffer.concat([head, Buffer.from([flag ?? STREAM_FLAG]), tlv, Buffer.alloc(7)]);
 }
 
-function buildPayload(stream, dev18) {
-  if (dev18.length !== 18) throw new Error(`dev18 必须 18 字节，收到 ${dev18.length}`);
-  const raw = teaDualfeedback(stream);
-  const ks = xorBuf(dev18.subarray(2, 18), C_CONST);
-  const out = Buffer.alloc(raw.length);
-  for (let i = 0; i < raw.length; i++) out[i] = raw[i] ^ ks[i % 16];
-  return out;
-}
-
 /**
  * 生成一张绑定本次请求 busInfo 的 uskey。
  *
@@ -168,11 +103,7 @@ export function mintUskey(qimei36, busInfo, opts = {}) {
   if (dev18.length !== 18) throw new Error("dev18 必须 18 字节");
   const tlv = buildTlv(busInfo, qimei, opts);
   const stream = buildStream(tlv, { head8: opts.head8 ?? opts.rnd8, flag: opts.flag });
-  const payload = buildPayload(stream, dev18);
-  const cipher = createCipheriv("aes-128-cbc", K_AES, K_AES);
-  const enc = Buffer.concat([cipher.update(payload), cipher.final()]);
-  const header = Buffer.concat([Buffer.from("030057040111", "hex"), dev18]);
-  const out = b64CustomEncode(Buffer.concat([header, enc]));
+  const out = sealUskeyStream(stream, dev18);
   if (out.length !== USKEY_LENGTH) throw new Error(`uskey 必须 ${USKEY_LENGTH} 字符，实际 ${out.length}`);
   return out;
 }

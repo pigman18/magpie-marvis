@@ -15,7 +15,7 @@
 //   · 其余 defaults 外条目**原样保留**：键 / id / name 不改写成别的模型
 //   · 能归一到 defaults 的（当前槽位名 `main-auto` / 当前显示名）仍归一成显示名，
 //     apiId 保留上游槽位名；旧数字下标与旧显示名在 0.4.0 已删除，不再映射
-//   · `staticModels()` / `providerModels()` 对外仍只有 8 个显示模型，
+//   · `staticModels()` / `providerModels()` 对外仍只有 11 个显示模型，
 //     内部槽位名 `main-auto` 不得出现在 key / id / name
 //   · 用户改过的字段优先，插件只补缺
 
@@ -63,7 +63,7 @@ test("对象形态：app-auto 保留，且键 / id / name 不被改名成其他�
   assert.equal(merged["app-auto"].limit.context, 1_000_000, "用户字段原样保留")
 })
 
-test("对象形态：四个旧真实槽位都在，默认 8 条一条不少", () => {
+test("对象形态：四个旧真实槽位都在，默认 11 条一条不少", () => {
   const user = Object.fromEntries(LEGACY_REAL_SLOTS.map((s) => [s, legacyModel(s)]))
   const merged = mergeModels(defaults, user)
 
@@ -142,7 +142,7 @@ test("denylist 与保留共存：混合输入下 kimi 走、app-auto 留", () =>
 
 // ── 4. 旧数字下标 0..7 在 0.4.0 不再映射 ─────────────────────────
 
-test("旧数字下标 0..7 不再映射：纯数字键被丢弃，默认 8 条仍补齐", () => {
+test("旧数字下标 0..7 不再映射：纯数字键被丢弃，默认 11 条仍补齐", () => {
   const list = Object.values(defaults)
   const user = Object.fromEntries(
     list.map((m, i) => [String(i), { id: String(i), name: String(i), limit: { context: 123_456 } }]),
@@ -203,11 +203,11 @@ test("mergeModels 输出里 main-auto 只允许出现在 apiId", () => {
   assert.equal(merged["auto"].apiId, "main-auto", "apiId 才允许是槽位名")
 })
 
-test("staticModels() / providerModels() 仍只有 8 个真实显示模型且 main-auto 不可见", () => {
+test("staticModels() / providerModels() 仍只有 11 个真实显示模型且 main-auto 不可见", () => {
   const statics = staticModels()
   const providers = providerModels()
-  assert.equal(Object.keys(statics).length, 8, "对外静态目录仍是 8 条")
-  assert.equal(Object.keys(providers).length, 8, "provider 模型目录仍是 8 条")
+  assert.equal(Object.keys(statics).length, 11, "对外静态目录仍是 11 条")
+  assert.equal(Object.keys(providers).length, 11, "provider 模型目录仍是 11 条")
   assert.deepEqual(Object.keys(statics).sort(), defaultKeys)
 
   for (const [key, model] of [...Object.entries(statics), ...Object.entries(providers)]) {

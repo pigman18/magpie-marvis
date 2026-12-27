@@ -12,7 +12,7 @@ delete process.env.MARVIS_USKEY_URL
 delete process.env.MARVIS_ALLOW_RANDOM_USKEY
 
 const { mintUskey, USKEY_LENGTH } = await import("../src/marvis/local-uskey.mjs")
-const { getUskey, fingerprintStatus, fingerprintHint } = await import("../src/marvis/fingerprint.mjs")
+const { getUskey, fingerprintStatus, fingerprintHint, USKEY_BUS_ID } = await import("../src/marvis/fingerprint.mjs")
 
 const QIMEI = "ae4d11adae8bf584ed1aed8730001911ac06"
 const BUS_INFO =
@@ -56,6 +56,10 @@ test("busInfo 变化会改变 uskey；非法 qimei36 / 空 busInfo 直接抛错"
     assert.throws(() => mintUskey(bad, BUS_INFO), /qimei36|36 位/, JSON.stringify(bad))
   }
   assert.throws(() => mintUskey(QIMEI, ""), /busInfo/)
+})
+
+test("默认 busiid 对齐官方 7800255（不是旧值 marvis）", () => {
+  assert.equal(USKEY_BUS_ID, "7800255")
 })
 
 test("fingerprint 默认 local 模式：qimei36 存在时产出 504 字符 uskey", async () => {
