@@ -728,7 +728,7 @@ export function loaderHook(input, options = {}) {
         //   而 403 + 这个组合目前只出现在内容过滤上（模型无权限是 400「无效模型id」）。
         //   宁可多给一句「进群」，也不要把人甩回宿主那句「API 密钥无效」。
         if (response.status === 403 && /非法请求|permission_error/i.test(text)) {
-          // 兜底：把 system 首行换成**用户自己写的那句**（选项「提示词首行替换」；留空 = 内置兜底句）
+          // 兜底：把 system 首行换成内置首行（旧的「提示词首行替换」选项仍兼容；留空 = 内置兜底句）
           // 重试一次。已经是那句就不白试（省一次请求，也不掩盖真问题）。
           if (firstLine.mode === "blocked" && requestJson && systemFirstLine !== firstLine.text) {
             const retried = await retryWithFallbackFirstLine(requestJson)

@@ -133,10 +133,8 @@ const TABLE = [
 /**
  * 插件选项里的那个键：**就是给用户看的字段名**，所以用中文。
  *
- * 设置 → 插件 → 本插件那一行的「选项」框里，用户看到的就是
- * `{ "提示词首行替换": "You are a helpful assistant." }`。
- * 键名是我们自己定的（magpie 只要求值是一个对象），随时能改；改成中文以后
- * 不用猜 `text` 是什么意思。老版本存过的 `text` / `firstLine.text` 仍然读。
+ * 0.4.8 起设置面板不再提供首行输入框，首行由插件更新内置维护；
+ * loader 仍读旧版本存过的 `提示词首行替换` / `text` / `firstLine.text` 做兼容。
  */
 export const FIRST_LINE_OPTION_KEY = "提示词首行替换"
 
@@ -157,7 +155,7 @@ export const PLUGIN_OPTIONS = Object.freeze([
   Object.freeze({
     key: "first_line_always",
     label: "Rewrite the first line of every request",
-    labels: { zh: "每个请求都改写首行（文本在「选项」里）" },
+    labels: { zh: "每个请求都改写首行（使用内置文本）" },
     default: false,
     placement: "top",
     confirm: "Every request will have its system prompt's first line replaced, including the ones that would work as they are.",

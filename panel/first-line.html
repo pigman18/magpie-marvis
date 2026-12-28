@@ -10,36 +10,14 @@
 </head>
 <body>
 
-<!-- 两行：首行文本 / 设备凭证；点各自的「设置…」才弹输入框，面板本身不占高度。 -->
+<!-- 只保留设备凭证；首行文本由插件更新内置维护，不再提供输入框。 -->
 <section class="fl">
   <div class="fl-row">
-    <span class="fl-label" id="label">首行文本</span>
-    <span class="fl-value" id="value">—</span>
-    <button id="open" class="fl-btn" type="button">设置…</button>
-  </div>
-  <p class="fl-status" id="saved" role="status" aria-live="polite"></p>
-
-  <div class="fl-row fl-row-sep">
     <span class="fl-label" id="device-label">设备凭证</span>
     <span class="fl-value" id="device-value">—</span>
     <button id="open-device" class="fl-btn" type="button">设置…</button>
   </div>
   <p class="fl-status" id="device-saved" role="status" aria-live="polite"></p>
-
-  <dialog id="dlg" class="fl-dialog">
-    <form id="form" method="dialog" class="fl-form">
-      <h2 id="title">首行文本</h2>
-      <p class="muted" id="hint">
-        「每个请求都改写首行」打开时，system 提示词的第一行会换成下面这句。留空 = 内置兜底句。
-      </p>
-      <input id="text" type="text" spellcheck="false" autocomplete="off">
-      <p class="muted" id="fallback-note"></p>
-      <div class="fl-actions">
-        <button id="cancel" class="fl-btn" type="submit" value="cancel">取消</button>
-        <button id="save" class="fl-btn fl-primary" type="submit" value="save">保存</button>
-      </div>
-    </form>
-  </dialog>
 
   <dialog id="device-dlg" class="fl-dialog">
     <form id="device-form" method="dialog" class="fl-form">
