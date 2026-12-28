@@ -145,7 +145,7 @@ magpie plugin add pigman18/magpie-marvis
 文本写在插件选项的 JSON 键 `提示词首行替换`：
 
 ```json
-{ "提示词首行替换": "You are Marvis, Tencent's AI assistant." }
+{ "提示词首行替换": "# 角色定位" }
 ```
 
 提供输入框的面板在供应商编辑器末尾；命令行更新插件后按 `Ctrl+R` 或重开窗口加载面板。开关本身点一下立即生效。

@@ -23,6 +23,10 @@
 
 - 更新 README、FIX-4100404、THIRD-PARTY 与模型指纹方法文档（离线 524 字节级复现、11 个槽位、`official`/`external`/`router` 指纹、公开 1017/1214 的 tokenizer/config 同哈希与权重差异）；新增 offline 524、官方沙箱链路与模型表测试。
 
+**修复（2026-12-28）**
+
+- 上游内容过滤开始把旧兜底首行 `You are Marvis, Tencent's AI assistant.` 判为 `403 非法请求（4100406）`；开启「每个请求都改写首行」时，带 system 的请求会全部被插件本地映射成 `403 content_filtered`。内置兜底首行改为官方客户端 `main-auto` / `agent_chat` 抓包实测首行 `# 角色定位`（实测 200），README 示例同步更新。
+
 ## 0.4.7 — 2026-12-25
 
 **文档（补充 Linux 设备凭证风控警示）**
