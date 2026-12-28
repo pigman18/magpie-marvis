@@ -9,7 +9,7 @@
 // ⚠ 实测：把 UAL 签名头（md5 body+ts+accessKey+nonce）加到模型网关上是**错的** ——
 //   会从 403 风控变成 401 登录态过期。那套只用于 /v3/*。
 
-import { BASE_V1, DEFAULT_MODEL, DISPLAY_BY_SLOT, PROVIDER, canonicalModelId, isUnavailableModel, FIRST_LINE_OPTION_KEY, DEVICE_CREDENTIAL_OPTION_KEY } from "../context.mjs"
+import { BASE_V1, DEFAULT_MODEL, DISPLAY_BY_SLOT, PROVIDER, canonicalModelId, isUnavailableModel, DEVICE_CREDENTIAL_OPTION_KEY } from "../context.mjs"
 import { llmHeaders, newResponseId } from "../marvis/protocol.mjs"
 import { parseServedMeta, hasServedMeta, formatServedMeta } from "../marvis/served.mjs"
 import { modelRouteEnabled, routeModel } from "../marvis/model-route.mjs"
@@ -62,35 +62,27 @@ const AUTH_EXPIRED = /4100403|登录态过期|未登录/
  */
 const CONTENT_FILTER_HINT =
   "上游内容过滤拦截：系统提示词首句被当成了身份指纹（不是密钥或登录问题）。" +
-  "插件不再替你猜「哪句能过」—— 上游的黑名单一直在长，今天能过的改写明天就被加进去。" +
-  "首行请自己写一句：设置 → 插件 → 本插件「选项」把「提示词首行替换」换成你的话" +
-  "（别写任何 agent 产品名），再打开卡片上的「每个请求都改写首行」；只想被拦后兜底就保持默认。" +
+  "首行文本由插件内置维护（不读取用户自定义文本）；" +
+  "可检查卡片上的「被上游拒绝时改写首行（403 时兜底重发）」或「每个请求都改写首行」开关。" +
   "还是被拦就把 system 首行原样带到 QQ 群 451129479。"
 
 // ── 首行兜底（插件选项 firstLine）────────────────────────────────────
 //
-// 为什么要有它：上游拦的是「system 首行里的身份词对」，而**哪句能过一直在变** ——
-// 我们把一句句首行加进白名单，换来的是它们很快也被拦。所以不再替用户猜：
-// 首行由用户自己写（选项「提示词首行替换」），插件只负责把它写进去。
-// 兜底句不含任何 agent 产品名（`You are Marvis, Tencent's AI assistant.` 实测 200），
-// 它能过；代价是模型不知道自己是哪个客户端，所以**默认只在被拦之后才用**（mode=blocked）。
+// 为什么要有它：上游拦的是「system 首行里的身份词对」，而**哪句能过一直在变**。
+// 0.4.9 起首行文本完全由插件内置维护，不再读取用户自定义文本；内容取自本机官方客户端
+// main-auto / agent_chat 抓包日志的 system 首行 `# 角色定位`（2026-12-28 实测 200）。
+// 整行替换：只换 system 消息的第一行，第二行起原样。
 //
 // 两个开关由 **magpie 渲染在供应商卡片里**（`auth.options`，见 context.mjs 的 PLUGIN_OPTIONS），
 // 用户在编辑器里点 Off/On 即生效，插件用 `input.magpie.option("marvis", key)` 读，
 // **不用重启**（magpie 每次调用都现读）：
 //
-//   first_line_fallback（默认开）被拦时换兜底句重试一次 → blocked
-//   first_line_always  （默认关）每个请求都换首行        → always
-//   两个都关                                            → off（一个字节都不改）
-//
-// 首行文本来自插件选项的 JSON，**就一个键**（`magpie.options` = `{"text": "…"}`）：
-// 设置 → 插件 → 本插件那一行的「选项」框里直接改那句话。只留一个键是有意的 ——
-// 那个框是 magpie 的通用 JSON 编辑器（值必须是对象，写字符串会被拒），键越少越好改。
-// 老版本存下的 `{ "firstLine": { "text": "…", "mode": "…" } }` 仍然读。
-// 留空 = 内置兜底句。整行替换：只换 system 消息的第一行，第二行起原样。
+//   first_line_fallback（默认开）被拦时换内置首行重试一次 → blocked
+//   first_line_always  （默认关）每个请求都换内置首行      → always
+//   两个都关                                              → off（一个字节都不改）
 
-/** 内置兜底首行：不含任何 agent 产品名（实测 200） */
-const FALLBACK_FIRST_LINE = "You are Marvis, Tencent's AI assistant."
+/** 插件内置首行：取自本机官方客户端 main-auto / agent_chat 抓包日志（15 条），实测 200 */
+const FALLBACK_FIRST_LINE = "# 角色定位"
 
 
 /**
@@ -130,28 +122,9 @@ function deviceCredentialOption(options) {
   return /^[0-9a-f]{36}$/.test(v) ? v : ""
 }
 
-function firstLineOption(input, options) {
-  let opts = options
-  if (typeof opts === "string") {
-    try {
-      opts = JSON.parse(opts)
-    } catch {
-      opts = {}
-    }
-  }
-  // 新形状：{"提示词首行替换": "…"}（键名就是给人看的字段名）；
-  // 0.2.50 用的是 {"text": "…"}，0.2.49 及以前是 {"firstLine": {"text": "…"}} —— 都还读
-  const raw =
-    typeof opts?.[FIRST_LINE_OPTION_KEY] === "string"
-      ? { text: opts[FIRST_LINE_OPTION_KEY] }
-      : typeof opts?.text === "string"
-        ? opts
-        : opts?.firstLine
-  const text =
-    typeof raw?.text === "string" && raw.text.trim()
-      ? raw.text.trim().replace(/\s*\n\s*/g, " ")
-      : FALLBACK_FIRST_LINE
-  // 开关：用户的值 → 插件默认。读不到（老 magpie / 抛错）就当默认
+function firstLineOption(input, _options) {
+  // 首行文本由插件控制：忽略旧版本用户文本选项（提示词首行替换 / text / firstLine.text），
+  // 固定使用抓包日志中的内置首行。只读取两个布尔开关。
   const switched = (key, fallback) => {
     try {
       const v = input?.magpie?.option?.(PROVIDER, key)
@@ -163,7 +136,7 @@ function firstLineOption(input, options) {
   const always = switched("first_line_always", false)
   const blocked = switched("first_line_fallback", true)
   const mode = always ? "always" : blocked ? "blocked" : "off"
-  return { mode, text }
+  return { mode, text: FALLBACK_FIRST_LINE }
 }
 
 /**
@@ -725,7 +698,7 @@ export function loaderHook(input, options = {}) {
         //   而 403 + 这个组合目前只出现在内容过滤上（模型无权限是 400「无效模型id」）。
         //   宁可多给一句「进群」，也不要把人甩回宿主那句「API 密钥无效」。
         if (response.status === 403 && /非法请求|permission_error/i.test(text)) {
-          // 兜底：把 system 首行换成**用户自己写的那句**（选项「提示词首行替换」；留空 = 内置兜底句）
+          // 兜底：把 system 首行换成插件内置首行（`# 角色定位`，取自官方客户端抓包日志）
           // 重试一次。已经是那句就不白试（省一次请求，也不掩盖真问题）。
           if (firstLine.mode === "blocked" && requestJson && systemFirstLine !== firstLine.text) {
             const retried = await retryWithFallbackFirstLine(requestJson)

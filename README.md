@@ -18,15 +18,15 @@
 - 默认的纯 JS 本地 uskey 需要客户端安装目录/数据里的真实 `qimei36` 和客户端版本；没有安装客户端时默认无法正常出票。
 - 自定义安装路径请设置 `MARVIS_CLIENT_ROOT` 指向**安装根目录**（不要写带版本号的 `Application\<版本>`）。
 
-> 高级用法：如果确实无法安装客户端，可以自行提供 `MARVIS_QIMEI36`（36 位 hex）或使用 `MARVIS_USKEY_MODE=native` / `MARVIS_USKEY_URL` 外部出票；这不受官方支持，详见下文环境变量。
+> 高级用法：如果确实无法安装客户端，可以自行提供 `MARVIS_QIMEI36`（36 位 hex）；运行时使用纯 JS 离线 524 算法出票，不调用本地 exe。
 
 ---
 
 ## 特性
 
-- **8 个模型槽位**：`deepseek-v4.1-flash-official`（**默认 / 优先派遣**）、`deepseek-v4.1-flash-external`、`auto`（`main-auto` 动态路由）、`deepseek-v4-flash-volcengine`、`hy4`、`hy4-flash`、`HY-Vision-2.0-instruct`、`qwen3-vision`。
+- **10 个模型槽位**：`deepseek-v4.1-flash-official`（**默认 / 优先派遣**）、`deepseek-v4.1-flash-external`、`deepseek-v4.1-flash-router`、`deepseek-v4-pro-external`、`auto`（`main-auto` 动态路由）、`deepseek-v4-flash-volcengine`、`hy4`、`hy4-flash`、`HY-Vision-2.0-instruct`、`qwen3-vision`。
 - **图片能力**（2026-12-19 实测）：
-  - 原生支持图片：`deepseek-v4.1-flash-official`、`deepseek-v4.1-flash-external`、`hy4`、`hy4-flash`、`HY-Vision-2.0-instruct`、`qwen3-vision`
+  - 原生支持图片：`deepseek-v4.1-flash-official`、`deepseek-v4.1-flash-external`、`deepseek-v4.1-flash-router`、`deepseek-v4-pro-external`、`hy4`、`hy4-flash`、`HY-Vision-2.0-instruct`、`qwen3-vision`
   - 不支持图片：`deepseek-v4-flash-volcengine`、`main-auto`（动态路由，落点不保证原生识图）；插件不做视觉桥接
 - **流式** SSE、**思考** `reasoning_content`、**工具调用** function calling、**系统提示词**可替换。
 - **多账号**：QQ / 微信 OAuth、从本机 Marvis 导入、从客户端登录日志导入、无浏览器粘贴回调登录。
@@ -68,6 +68,8 @@ magpie plugin add pigman18/magpie-marvis
 |---|---|---:|---|---|
 | `deepseek-v4.1-flash-official` | 同名 | ✅ **优先派遣** | ✅ 原生 | vision + tools + reasoning（low/high/max） |
 | `deepseek-v4.1-flash-external` | 同名 |  | ✅ 原生 | vision + tools + reasoning（low/high/max） |
+| `deepseek-v4.1-flash-router` | 同名 |  | ✅ 原生 | vision + tools + reasoning（low/high/max） |
+| `deepseek-v4-pro-external` | 同名 |  | ✅ 原生 | vision + tools + reasoning（low/high/max） |
 | `main-auto` | `auto` |  | ❌ 不保证 | 服务端按难度动态路由（L1/L2）；工具 + 思考 |
 | `deepseek-v4-flash-volcengine` | 同名 |  | ❌ 纯文本 | 工具 + 思考（low/high/max）；不支持图片 |
 | `hy4` | 同名 |  | ✅ 原生 | vision + tools + reasoning（low/high/max） |
@@ -123,20 +125,14 @@ magpie plugin add pigman18/magpie-marvis
 
 ## 首行改写（可选）
 
-被上游内容过滤 403 拦截时，可只替换 system 提示词的**第一行**：
+被上游内容过滤 403 拦截时，可只替换 system 提示词的**第一行**。首行文本由插件内置维护，固定为官方客户端 `main-auto` / `agent_chat` 抓包日志中的 `# 角色定位`，不再读取用户自定义文本：
 
 | 选项 | 默认 | 说明 |
 |---|---|---|
-| `first_line_fallback`（被拒绝时改写首行） | **开** | 403 时用你写的那句重试一次 |
-| `first_line_always`（每个请求都改写） | 关 | 每个请求都替换首行（会先确认） |
+| `first_line_fallback`（被拒绝时改写首行） | **开** | 403 时用内置首行重试一次 |
+| `first_line_always`（每个请求都改写） | 关 | 每个请求都替换为内置首行（会先确认） |
 
-文本写在插件选项的 JSON 键 `提示词首行替换`：
-
-```json
-{ "提示词首行替换": "You are Marvis, Tencent's AI assistant." }
-```
-
-提供输入框的面板在供应商编辑器末尾；命令行更新插件后按 `Ctrl+R` 或重开窗口加载面板。开关本身点一下立即生效。
+设置面板只保留设备凭证（qimei36）编辑，不再显示「首行文本」输入项。开关本身点一下立即生效。
 
 ---
 
@@ -144,13 +140,12 @@ magpie plugin add pigman18/magpie-marvis
 
 | 变量 | 默认 | 作用 |
 |---|---|---|
-| `MARVIS_USKEY_MODE` | `local` | `local` 纯 JS 签名 / `native` Beacon SDK |
-| `MARVIS_QIMEI36` | 自动读取 | 36 位 hex qimei36（本地签名必需） |
-| `MARVIS_USKEY_URL` | 空 | 外部出票服务地址 |
+| `MARVIS_USKEY_MODE` | `offline` | 运行时固定纯 JS 离线 524；本地 504/exe 仅单元测试使用 |
+| `MARVIS_QIMEI36` | 自动读取 | 36 位 hex qimei36（纯 JS 524 必需） |
 | `MARVIS_CLIENT_ROOT` | 自动发现 | Marvis 安装根目录 |
 | `MARVIS_CLIENT_VERSION` | 客户端/`1.60.3800.870` | Agent 版本 |
 | `MARVIS_PLATFORM_VERSION` | 客户端/`1.60.3800.92` | 平台/应用版本 |
-| `MARVIS_OS_VERSION` | `Windows-10-10.0.26200` | `MarvisExt.osVersion` |
+| `MARVIS_OS_VERSION` | Windows 当前系统 release（fallback `Windows-10-10.0.19045`） | `MarvisExt.osVersion` |
 | `MARVIS_LOG_SERVED` | 开 | 设为 `0` 关闭 `[marvis-served]` 响应头日志 |
 | `MARVIS_MODEL_ROUTE` | 关 | 设为 `1` 启用实验性 `/v3/marvis_model_route`（未实测，默认关闭） |
 | `MARVIS_MODEL_LEVEL` | 空（不发送） | 显式设置后请求头才带 `Marvis-Model-Level`；默认不发 |

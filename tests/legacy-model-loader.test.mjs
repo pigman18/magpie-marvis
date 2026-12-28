@@ -10,7 +10,7 @@
 //   · 其余模型（含 TABLE 外的旧真实槽位、随手编的 ID）一律出网，由上游响应决定；
 //   · 上游 `4130001` / `无效模型id` → 模型级 404（此时 fetch 已经是 1 次：真的问过上游）；
 //   · `5104002` 是 RPC 故障，**不**做全局 404 映射；
-//   · TABLE 8 条（0.4.0 公共槽位，主槽位显示名 `auto`）不回归；`main-auto` 仍是内部槽位。
+//   · TABLE 10 条（0.4.0 公共槽位，主槽位显示名 `auto`）不回归；`main-auto` 仍是内部槽位。
 //   · 0.4.0 起旧数字下标 0..7 不再映射，原样出网由上游决定。
 //   · denylist 判定对首尾空白 / 大小写不敏感：`"kimi-k2.5 "` / `"Kimi-K2.5"` 这类
 //     手工配置写法同样本地 404、fetch 0（`isUnavailableModel` 先 trim + toLowerCase）。
@@ -231,11 +231,11 @@ test("上游只说「无效模型id」没有业务码时也归入 404（fetch �
 })
 
 // ─────────────────────────────────────────────────────────────
-// ④ TABLE 8 条（0.4.0 公共槽位）全部放行；旧数字下标不再映射；main-auto 仍是内部槽位
+// ④ TABLE 10 条（0.4.0 公共槽位）全部放行；旧数字下标不再映射；main-auto 仍是内部槽位
 // ─────────────────────────────────────────────────────────────
 
-test("TABLE 8 条槽位 / 显示名全部放行且出网；旧数字下标原样透传", async () => {
-  assert.equal(Object.keys(DISPLAY_BY_SLOT).length, 8)
+test("TABLE 10 条槽位 / 显示名全部放行且出网；旧数字下标原样透传", async () => {
+  assert.equal(Object.keys(DISPLAY_BY_SLOT).length, 10)
   assert.equal(DEFAULT_MODEL, "deepseek-v4.1-flash-official", "默认优先派遣 official")
   assert.equal(DISPLAY_BY_SLOT["main-auto"], "auto", "主槽位显示名为 auto")
 

@@ -226,8 +226,8 @@ test("内部槽位 main-auto 本身仍被接受（兼容旧配置），但显示
   }
 })
 
-test("TABLE 里 8 条槽位 / 显示名全部放行（当前正常的 8 个模型不许被闸掉）", async () => {
-  assert.equal(Object.keys(DISPLAY_BY_SLOT).length, 8)
+test("TABLE 里 10 条槽位 / 显示名全部放行（当前正常的 10 个模型不许被闸掉）", async () => {
+  assert.equal(Object.keys(DISPLAY_BY_SLOT).length, 10)
 
   const cases = []
   for (const [slot, display] of Object.entries(DISPLAY_BY_SLOT)) {
@@ -383,11 +383,11 @@ test("不涉及那句的 system prompt 原样发出", async () => {
   try {
     const req = requestFor("deepseek-v4.1-flash-external")
     const body = JSON.parse(req.init.body)
-    body.messages = [{ role: "system", content: "You are Marvis, Tencent's AI assistant." }, ...body.messages]
+    body.messages = [{ role: "system", content: "# 角色定位" }, ...body.messages]
     req.init.body = JSON.stringify(body)
     await (await loaderOf()).fetch(req.url, req.init)
     const sent = JSON.parse(s.calls[0].init.body)
-    assert.equal(sent.messages[0].content, "You are Marvis, Tencent's AI assistant.")
+    assert.equal(sent.messages[0].content, "# 角色定位")
   } finally {
     s.restore()
   }
@@ -491,7 +491,7 @@ test("用户自己改过的首句（不在白名单里）→ 一个字节都不�
 //   `You are ZCode, an interactive agent working with the user toward their goals.` → 403
 //   `You are ZCode.`                                                              → 403
 //   `You are Z-Code, an interactive agent working with the user toward their goals.` → 200
-//   `You are Zed, …` / `You are Marvis, Tencent's AI assistant.`                              → 200
+//   `You are Zed, …` / `# 角色定位`                              → 200
 // ⇒ 判据仍是**字面量 `ZCode`**（连字符形态在有空格可换的这条上照样有效），
 //   与 0.2.38 那条「连字符失效、改成换句式」的 DSH 结论不是一回事，别把两条混成一条。
 // ⚠ ZCode 的系统提示词不可配置（issue #38 原话），用户侧没有可行修法 ——
@@ -501,7 +501,7 @@ test("用户自己改过的首句（不在白名单里）→ 一个字节都不�
 test("无关的首句（Zed / helpful assistant）不许被 ZCode 那条规则误伤", async () => {
   const unrelated = [
     "You are Zed, an interactive agent working with the user toward their goals.",
-    "You are Marvis, Tencent's AI assistant.",
+    "# 角色定位",
   ]
   for (const text of unrelated) {
     const s = stubFetch(() => upstreamOk())
@@ -555,8 +555,8 @@ test("身份句不在 system 首行（第 2 行 / user 角色）→ 一个字节
   const cases = [
     [{ role: "system", content: "你是一个助手。\n你是一个由 DeepSeek Harness 驱动的 AI 智能体。" }, { role: "user", content: "ping" }],
     [{ role: "user", content: "你是一个由 DeepSeek Harness 驱动的 AI 智能体。" }],
-    [{ role: "system", content: "You are Marvis, Tencent's AI assistant." }, { role: "assistant", content: "You are an AI agent powered by DeepSeek Harness." }, { role: "user", content: "ping" }],
-    [{ role: "system", content: "You are Marvis, Tencent's AI assistant.\nYou are ZCode, an interactive agent working with the user toward their goals." }, { role: "user", content: "ping" }],
+    [{ role: "system", content: "# 角色定位" }, { role: "assistant", content: "You are an AI agent powered by DeepSeek Harness." }, { role: "user", content: "ping" }],
+    [{ role: "system", content: "# 角色定位\nYou are ZCode, an interactive agent working with the user toward their goals." }, { role: "user", content: "ping" }],
   ]
   for (const messages of cases) {
     const s = stubFetch(() => upstreamOk())
@@ -599,7 +599,7 @@ test("默认 blocked：403 后换兜底首行重试一次，第二次仍 403 才
     const retried = JSON.parse(s.calls[1].init.body)
     assert.equal(
       retried.messages[0].content,
-      "You are Marvis, Tencent's AI assistant.\nExtra line stays.",
+      "# 角色定位\nExtra line stays.",
       "兜底句不含任何 agent 产品名；第二行原样保留",
     )
     assert.equal(res.status, 403)
@@ -626,7 +626,7 @@ test("默认 blocked：重试成功时直接把 200 交给宿主（用户看不�
     assert.equal(res.status, 200)
     assert.equal(s.calls.length, 2)
     const retried = JSON.parse(s.calls[1].init.body)
-    assert.equal(retried.messages[0].content, "You are Marvis, Tencent's AI assistant.", "自定义首句救不了时，换兜底句")
+    assert.equal(retried.messages[0].content, "# 角色定位", "自定义首句救不了时，换兜底句")
   } finally {
     s.restore()
   }
@@ -654,7 +654,7 @@ test("403 时首行已经是用户那句 → 不重试（只打一次）", async
   try {
     const req = requestFor("deepseek-v4.1-flash-external")
     const body = JSON.parse(req.init.body)
-    body.messages = [{ role: "system", content: "You are Marvis, Tencent's AI assistant." }, ...body.messages]
+    body.messages = [{ role: "system", content: "# 角色定位" }, ...body.messages]
     req.init.body = JSON.stringify(body)
     const res = await (await loaderOf()).fetch(req.url, req.init)
     assert.equal(res.status, 403)
@@ -676,7 +676,7 @@ test("两个开关都关 → 403 不重试、不改写（一个字节都不改�
   }
 })
 
-test("first_line_always 开着：每个请求的首行都被换成配置的那句", async () => {
+test("first_line_always 开着：每个请求的首行都被换成插件内置首行", async () => {
   const s = stubFetch(() => upstreamOk())
   try {
     const req = requestFor("deepseek-v4.1-flash-external")
@@ -690,7 +690,7 @@ test("first_line_always 开着：每个请求的首行都被换成配置的那�
     await (await loaderOf({ firstLine: { text: custom } }, { first_line_always: true })).fetch(req.url, req.init)
     assert.equal(s.calls.length, 1, "always 模式直接改，不需要先撞一次 403")
     const sent = JSON.parse(s.calls[0].init.body)
-    assert.equal(sent.messages[0].content, `${custom}\nSecond line stays.`)
+    assert.equal(sent.messages[0].content, "# 角色定位\nSecond line stays.")
   } finally {
     s.restore()
   }
@@ -708,7 +708,7 @@ test("first_line_always 也覆盖 Anthropic 的顶层 system（字符串）", as
     const custom = "You are an assistant that answers in Chinese."
     await (await loaderOf({ "提示词首行替换": custom }, { first_line_always: true })).fetch(req.url, req.init)
     const sent = JSON.parse(s.calls[0].init.body)
-    assert.equal(sent.system, custom + NL + "Second line stays.", "顶层 system 的首行要换掉，第二行原样")
+    assert.equal(sent.system, "# 角色定位" + NL + "Second line stays.", "顶层 system 的首行要换掉，第二行原样")
   } finally {
     s.restore()
   }
@@ -728,7 +728,7 @@ test("顶层 system 是数据块时，只换第一个 text 块，其余块原样
     const custom = "You are an assistant that answers in Chinese."
     await (await loaderOf({ "提示词首行替换": custom }, { first_line_always: true })).fetch(req.url, req.init)
     const sent = JSON.parse(s.calls[0].init.body)
-    assert.equal(sent.system[0].text, custom + NL + "Second line stays.")
+    assert.equal(sent.system[0].text, "# 角色定位" + NL + "Second line stays.")
     assert.deepEqual(sent.system[0].cache_control, { type: "ephemeral" }, "块上的其它字段不许丢")
     assert.equal(sent.system[1].text, "A second block stays put.")
   } finally {
@@ -749,7 +749,7 @@ test("first_line_always 也覆盖 /v1/responses 的顶层 instructions", async (
     const custom = "You are an assistant that answers in Chinese."
     await (await loaderOf({ "提示词首行替换": custom }, { first_line_always: true })).fetch(req.url, req.init)
     const sent = JSON.parse(s.calls[0].init.body)
-    assert.equal(sent.instructions, custom + NL + "Second line stays.")
+    assert.equal(sent.instructions, "# 角色定位" + NL + "Second line stays.")
   } finally {
     s.restore()
   }
@@ -771,13 +771,13 @@ test("403 兜底也认顶层 system：换掉首行重试一次", async () => {
     const res = await (await loaderOf()).fetch(req.url, req.init)
     assert.equal(res.status, 200, "第二次成功就把 200 交给宿主")
     assert.equal(s.calls.length, 2)
-    assert.equal(JSON.parse(s.calls[1].init.body).system, "You are Marvis, Tencent's AI assistant.\nSecond line stays.")
+    assert.equal(JSON.parse(s.calls[1].init.body).system, "# 角色定位\nSecond line stays.")
   } finally {
     s.restore()
   }
 })
 
-test("选项的键名是中文「提示词首行替换」时照读（设置页那个框里给人看的就是它）", async () => {
+test("旧文本选项「提示词首行替换」不再生效，仍使用内置首行", async () => {
   const NL = String.fromCharCode(10)
   const s = stubFetch(() => upstreamOk())
   try {
@@ -789,13 +789,13 @@ test("选项的键名是中文「提示词首行替换」时照读（设置页�
     const custom = "You are an assistant that answers in Chinese."
     await (await loaderOf({ "提示词首行替换": custom }, { first_line_always: true })).fetch(req.url, req.init)
     const sent = JSON.parse(s.calls[0].init.body)
-    assert.equal(sent.messages[0].content, custom + NL + "Second line stays.")
+    assert.equal(sent.messages[0].content, "# 角色定位" + NL + "Second line stays.")
   } finally {
     s.restore()
   }
 })
 
-test("选项是新形状 { text } 时照读（设置页那个 JSON 框只留一个键）", async () => {
+test("旧文本选项 { text } 不再生效，仍使用内置首行", async () => {
   const NL = String.fromCharCode(10)
   const s = stubFetch(() => upstreamOk())
   try {
@@ -807,7 +807,7 @@ test("选项是新形状 { text } 时照读（设置页那个 JSON 框只留一�
     const custom = "You are an assistant that answers in Chinese."
     await (await loaderOf({ text: custom }, { first_line_always: true })).fetch(req.url, req.init)
     const sent = JSON.parse(s.calls[0].init.body)
-    assert.equal(sent.messages[0].content, custom + NL + "Second line stays.")
+    assert.equal(sent.messages[0].content, "# 角色定位" + NL + "Second line stays.")
   } finally {
     s.restore()
   }
@@ -836,7 +836,7 @@ test("text 留空 / 选项形状不对 → 用内置兜底句，绝不让请求�
       req.init.body = JSON.stringify(body)
       const res = await (await loaderOf(options)).fetch(req.url, req.init)
       assert.equal(res.status, 200, `配置写错也要能跑：${JSON.stringify(options)}`)
-      assert.equal(JSON.parse(s.calls[1].init.body).messages[0].content, "You are Marvis, Tencent's AI assistant.")
+      assert.equal(JSON.parse(s.calls[1].init.body).messages[0].content, "# 角色定位")
     } finally {
       s.restore()
     }

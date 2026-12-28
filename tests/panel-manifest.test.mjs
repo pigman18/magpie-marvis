@@ -1,4 +1,4 @@
-// tests/panel-manifest.test.mjs —— 首行文本面板的打包面与桥接锁
+// tests/panel-manifest.test.mjs —— 设备凭证面板的打包面与桥接锁
 //
 // 面板（magpie.panels，slot: provider）的三种失败都是**静默的**：
 //   · `file` 不在包的 files 白名单里 → npm 装出来没有这个文件，编辑器里一块空白，没有任何报错；
@@ -61,15 +61,16 @@ test("走 bridge 读改写：options.get / set 都在，且写回保留别的键
     assert.match(js, /\.\.\.(opts|rest)/, "options.set 是整份替换，写回必须展开读到的整份 opts")
   }
 
-  const firstLine = panels.find((p) => p.file.includes("first-line"))
-  assert.ok(firstLine, "缺少首行文本面板")
-  const fl = panelFiles(firstLine)
-  assert.ok(fl.js.includes("提示词首行替换"), "首行面板写回 loader 读的「提示词首行替换」")
+  const panel = panels.find((p) => p.file.includes("first-line"))
+  assert.ok(panel, "缺少设备凭证面板")
+  const fl = panelFiles(panel)
   assert.ok(fl.js.includes("机器凭证"), "面板写回 loader 读的「机器凭证」qimei36 选项")
   assert.ok(fl.html.includes("device-text"), "面板需要设备凭证输入框")
   assert.ok(fl.html.includes("local-qimei.js"), "面板加载宿主生成的本机凭证预填脚本")
-  assert.match(fl.js, /submit/, "首行文本写回要挂在「保存」按钮的 submit 上")
-  assert.ok(!/addEventListener\("input"/.test(fl.js), "首行文本不要边打字边写：options.set 一秒最多一次")
+  assert.ok(!fl.html.includes('id="text"'), "首行文本输入框已移除（由插件更新内置维护）")
+  assert.ok(!fl.js.includes("提示词首行替换"), "面板不再写回首行文本选项")
+  assert.match(fl.js, /submit/, "设备凭证写回要挂在「保存」按钮的 submit 上")
+  assert.ok(!/addEventListener\("input"/.test(fl.js), "设备凭证不要边打字边写：options.set 一秒最多一次")
 
   assert.equal(panels.some((p) => p.file.includes("vision")), false, "视觉桥接与视觉面板已移除")
 })
