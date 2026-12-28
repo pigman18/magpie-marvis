@@ -10,6 +10,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 process.env.MARVIS_USKEY_MODE = "local"
+process.env.MARVIS_REQ_GATE = "off" // 本文件不测并发闸门，保持测试快速
 process.env.MARVIS_QIMEI36 = "0123456789abcdef0123456789abcdef0123"
 process.env.MARVIS_NATIVE_DIR = "Z:\\__no_such_marvis_native__"
 process.env.MARVIS_CLIENT_ROOT = "Z:\\__no_such_marvis_client__"
