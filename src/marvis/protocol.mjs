@@ -28,7 +28,7 @@
 import { createHash, randomUUID } from "node:crypto"
 import { ACCESS_KEY, BUSINESS_ID, CLIENT, BROWSER_UA, BASE, DEFAULT_MODEL } from "../context.mjs"
 import {
-  getUskey,
+  getUskeyTicket,
   qimei36Of,
   clientVersion,
   clientPlatformVersion,
@@ -164,16 +164,16 @@ export async function marvisExt(acct, identity) {
   const forcedQimei = /^[0-9a-f]{36}$/i.test(String(identity.qimei36 || ""))
     ? String(identity.qimei36).toLowerCase()
     : ""
-  const uskey = await getUskey(identity.busInfo, agentVer, {
+  const ticket = await getUskeyTicket(identity.busInfo, agentVer, {
     guid: acct?.guid ?? "",
     login_openid: acct?.openid ?? "",
     login_type: CHAT_LOGIN_TYPE,
   }, forcedQimei)
   const ext = {
-    qimei36: forcedQimei || qimei36Of(),
+    qimei36: ticket.qimei36 || forcedQimei || qimei36Of(),
     osVersion: String(identity.osVersion || osVersion()).trim() || osVersion(),
     guid: acct?.guid ?? "",
-    uskey,
+    uskey: ticket.uskey,
     nonce: identity.nonce,
     reqScene: identity.reqScene ?? DEFAULT_REQ_SCENE,
     taskType: String(identity.taskType || DEFAULT_TASK_TYPE).trim() || DEFAULT_TASK_TYPE,
@@ -209,6 +209,8 @@ export async function llmHeaders(acct, opts = {}) {
     "X-Stainless-Runtime-Version": "3.11.9",
     "X-Stainless-Async": "async:asyncio",
     "X-Stainless-Retry-Count": "0",
+    "X-Stainless-Raw-Response": "true",
+    "X-Stainless-Read-Timeout": "600.0",
     Authorization: "Bearer placeholder",
     "Ual-Access-Openid": acct.openid,
     "Ual-Access-Access-Token": acct.accessToken,

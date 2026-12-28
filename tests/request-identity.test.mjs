@@ -8,9 +8,12 @@
 
 import test from "node:test"
 import assert from "node:assert/strict"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
 // 必须在 import 协议模块之前设置：fingerprint 在模块加载时解析 NATIVE_DIR
-process.env.MARVIS_USKEY_MODE = "local"
+process.env.MARVIS_USKEY_MODE = "offline"
 process.env.MARVIS_NATIVE_DIR = "Z:\\__no_such_marvis_native__"
 process.env.MARVIS_QIMEI36 = "0123456789abcdef0123456789abcdef0123"
 process.env.MARVIS_CLIENT_VERSION = "1.60.3800.870"
@@ -80,7 +83,7 @@ test("llmHeaders 的 Marvis-* 头与 bus_info 使用同一组 id", async () => {
   assert.equal(h["Ual-Access-Guid"], acct.guid)
   const ext = JSON.parse(h["Ual-Access-MarvisExt"])
   assert.match(ext.nonce, /^[0-9a-f-]{36}$/)
-  assert.equal(ext.uskey.length, 504)
+  assert.equal(ext.uskey.length, 524)
   assert.equal(ext.qimei36, process.env.MARVIS_QIMEI36)
 })
 
@@ -104,9 +107,9 @@ test("MarvisExt 是 0.4.0 的 11 键固定顺序，不含 originOpenID", async (
     "isIoa",
   ])
   assert.equal(ext.qimei36, process.env.MARVIS_QIMEI36)
-  assert.equal(ext.osVersion, "Windows-10-10.0.26200")
+  assert.equal(ext.osVersion, osVersion())
   assert.equal(ext.guid, acct.guid)
-  assert.equal(ext.uskey.length, 504, "默认 local 模式输出纯 JS 504 字符 uskey")
+  assert.equal(ext.uskey.length, 524, "运行时输出纯 JS 524 字符 uskey")
   assert.equal(ext.reqScene, 0)
   assert.equal(ext.taskType, "user")
   assert.equal(ext.clientVersion, "1.60.3800.870")
@@ -193,7 +196,7 @@ test("opts.qimei36 覆盖设备凭证（面板填写值）并用于 uskey", asyn
   const h = await llmHeaders(acct, { model: "main-auto", qimei36: other.toUpperCase() })
   const ext = JSON.parse(h["Ual-Access-MarvisExt"])
   assert.equal(ext.qimei36, other)
-  assert.equal(ext.uskey.length, 504)
+  assert.equal(ext.uskey.length, 524)
   const id = requestIdentity(acct, { model: "main-auto", qimei36: other })
   assert.equal(id.qimei36, other)
   const hBad = await llmHeaders(acct, { model: "main-auto", qimei36: "not-a-qimei" })
@@ -247,7 +250,7 @@ test("scene / agentTag 可配置，且 busInfo 与头共用", async () => {
   assert.equal(h["Marvis-Scene"], "custom_scene")
   assert.equal(h["Marvis-AgentTag"], "sub")
   const ext = JSON.parse(h["Ual-Access-MarvisExt"])
-  assert.equal(ext.uskey.length, 504)
+  assert.equal(ext.uskey.length, 524)
 })
 
 test("每次请求的 conv / resp / nonce / uskey 都不同（uskey 不可复用）", async () => {
@@ -264,8 +267,32 @@ test("每次请求的 conv / resp / nonce / uskey 都不同（uskey 不可复用
 test("版本 / osVersion 默认常量对齐 1.60.3800.x，且可被环境变量覆盖", () => {
   assert.equal(DEFAULT_AGENT_VERSION, "1.60.3800.870")
   assert.equal(DEFAULT_PLATFORM_VERSION, "1.60.3800.92")
-  assert.equal(DEFAULT_OS_VERSION, "Windows-10-10.0.26200")
+  assert.equal(DEFAULT_OS_VERSION, "Windows-10-10.0.19045")
   assert.equal(clientVersion(), "1.60.3800.870")
   assert.equal(clientPlatformVersion(), "1.60.3800.92")
-  assert.equal(osVersion(), "Windows-10-10.0.26200")
+  if (process.platform === "win32") {
+    assert.match(osVersion(), /^Windows-(10|11)-10\.0\.\d+$/)
+  } else {
+    assert.equal(osVersion(), DEFAULT_OS_VERSION)
+  }
+})
+
+test("clientVersion 从 MarvisAgent 目录读取，不采用 MarvisHost 的应用版本", () => {
+  const root = mkdtempSync(join(tmpdir(), "marvis-agent-version-"))
+  const versionDir = join(root, "MarvisAgent", "1.60.9999.1")
+  mkdirSync(versionDir, { recursive: true })
+  writeFileSync(join(versionDir, "MarvisAgent.exe"), "")
+  const savedVersion = process.env.MARVIS_CLIENT_VERSION
+  const savedRoot = process.env.MARVIS_CLIENT_ROOT
+  try {
+    delete process.env.MARVIS_CLIENT_VERSION
+    process.env.MARVIS_CLIENT_ROOT = root
+    assert.equal(clientVersion(), "1.60.9999.1")
+  } finally {
+    if (savedVersion === undefined) delete process.env.MARVIS_CLIENT_VERSION
+    else process.env.MARVIS_CLIENT_VERSION = savedVersion
+    if (savedRoot === undefined) delete process.env.MARVIS_CLIENT_ROOT
+    else process.env.MARVIS_CLIENT_ROOT = savedRoot
+    rmSync(root, { recursive: true, force: true })
+  }
 })

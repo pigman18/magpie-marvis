@@ -19,6 +19,9 @@ import assert from "node:assert/strict"
 import { methods } from "../src/hooks/methods.mjs"
 import { pastedInputOf } from "../src/marvis/login.mjs"
 
+// 登录初始化诊断落盘只在真实登录时需要，测试不写用户缓存目录
+process.env.MARVIS_LOGIN_INIT_DIAGNOSTIC = "off"
+
 const CODE = "A1B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4"
 const OAUTH_PATH = "/marvis_client_login/marvis_oauth"
 
@@ -32,6 +35,12 @@ function stubFetch() {
     if (u.includes(OAUTH_PATH)) return ok302()
     if (u.includes("marvis_get_user_info")) {
       return new Response(JSON.stringify({ ret: 0, nick_name: "阿明", head_img_url: "" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })
+    }
+    if (u.includes("/v3/")) {
+      return new Response(JSON.stringify({ code: 0, ret: 0 }), {
         status: 200,
         headers: { "content-type": "application/json" },
       })
@@ -125,6 +134,28 @@ test("粘贴回调地址（单参形态 callback(input)）能换到登录态，g
     assert.equal(exchange.init.headers["Ual-Access-Guid"], auth.metadata.guid)
     assert.match(exchange.url, /code=A1B2C3D4/)
     assert.match(exchange.url, new RegExp(`state=${state.replace(/\./g, "\\.")}`))
+
+    // 登录成功后补发官方同款 /v3 初始化请求，全部使用本次虚拟 guid 与 token
+    const inits = s.calls.filter((c) => c.url.includes("/v3/"))
+    assert.equal(inits.length, 5, "应补发五个官方初始化请求")
+    for (const c of inits) {
+      const h = new Headers(c.init.headers)
+      assert.equal(h.get("ual-access-guid"), auth.metadata.guid)
+      assert.ok(h.get("ual-access-signature"))
+      assert.equal(h.get("ual-access-access-token"), "TOKEN_abc123")
+      assert.equal(h.get("ual-access-openid"), "0A1B2C3D4E5F60718293A4B5C6D7E8F9")
+      assert.equal(h.get("ual-access-login-type"), "6")
+      if (c.url.includes("/v3/get_account_device_info")) {
+        // EasyControl 设备注册：businessid=borderless_space，body 也带 token/openid
+        assert.equal(h.get("ual-access-businessid"), "borderless_space")
+        assert.equal(h.get("ual-access-requestid"), `${auth.metadata.guid}-${h.get("ual-access-timestamp")}`)
+        const body = JSON.parse(c.init.body)
+        assert.equal(body.access_token, "TOKEN_abc123")
+        assert.equal(body.open_id, "0A1B2C3D4E5F60718293A4B5C6D7E8F9")
+        assert.equal(body.login_type, 6)
+        assert.equal(body.platform, 2)
+      }
+    }
   } finally {
     s.restore()
   }
@@ -215,6 +246,35 @@ test("同一个 state 只能换一次", async () => {
     await assert.rejects(() => r.callback(pasted), /登录流程已失效/)
   } finally {
     s.restore()
+  }
+})
+
+test("登录初始化请求失败不会阻塞登录", async () => {
+  const real = globalThis.fetch
+  const inits = []
+  globalThis.fetch = async (url, init) => {
+    const u = String(url)
+    if (u.includes(OAUTH_PATH)) return ok302()
+    if (u.includes("marvis_get_user_info")) {
+      return new Response(JSON.stringify({ ret: 0, nick_name: "阿明", head_img_url: "" }), { status: 200 })
+    }
+    if (u.includes("/v3/")) {
+      inits.push(u)
+      return new Response(JSON.stringify({ code: -1, msg: "boom" }), { status: 500 })
+    }
+    return new Response("not found", { status: 404 })
+  }
+  try {
+    const m = manual("QQ")
+    const r = await m.authorize()
+    const state = new URL(r.url).searchParams.get("state")
+    const pasted = `https://yybadaccess.3g.qq.com${OAUTH_PATH}?login_type=QC&code=${CODE}&state=${state}`
+    const auth = await r.callback(pasted)
+    assert.equal(auth.type, "success")
+    assert.equal(auth.access, "TOKEN_abc123")
+    assert.equal(inits.length, 5, "仍会尝试初始化，但失败不影响登录结果")
+  } finally {
+    globalThis.fetch = real
   }
 })
 
