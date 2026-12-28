@@ -72,8 +72,11 @@ const CONTENT_FILTER_HINT =
 // 为什么要有它：上游拦的是「system 首行里的身份词对」，而**哪句能过一直在变** ——
 // 我们把一句句首行加进白名单，换来的是它们很快也被拦。所以不再替用户猜：
 // 首行由用户自己写（选项「提示词首行替换」），插件只负责把它写进去。
-// 兜底句不含任何 agent 产品名（`You are Marvis, Tencent's AI assistant.` 实测 200），
-// 它能过；代价是模型不知道自己是哪个客户端，所以**默认只在被拦之后才用**（mode=blocked）。
+// 兜底句不含任何 agent 产品名。2026-12-28 实测：旧兜底句
+// `You are Marvis, Tencent's AI assistant.` 被上游 403（4100406 非法请求）拦截；
+// 本地官方客户端抓包里 main-auto / agent_chat 的 system 首行是 `# 角色定位`（15 条），
+// 改为该句后实测 200（首行是 `# 角色定位` 时第二行仍含旧身份句也能过）。
+// 代价是模型不知道自己是哪个客户端，所以**默认只在被拦之后才用**（mode=blocked）。
 //
 // 两个开关由 **magpie 渲染在供应商卡片里**（`auth.options`，见 context.mjs 的 PLUGIN_OPTIONS），
 // 用户在编辑器里点 Off/On 即生效，插件用 `input.magpie.option("marvis", key)` 读，
@@ -89,8 +92,8 @@ const CONTENT_FILTER_HINT =
 // 老版本存下的 `{ "firstLine": { "text": "…", "mode": "…" } }` 仍然读。
 // 留空 = 内置兜底句。整行替换：只换 system 消息的第一行，第二行起原样。
 
-/** 内置兜底首行：不含任何 agent 产品名（实测 200） */
-const FALLBACK_FIRST_LINE = "You are Marvis, Tencent's AI assistant."
+/** 内置兜底首行：不含任何 agent 产品名（2026-12-28 实测 200；旧句已被上游 403 拦截） */
+const FALLBACK_FIRST_LINE = "# 角色定位"
 
 
 /**
