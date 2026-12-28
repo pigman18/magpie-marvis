@@ -14,8 +14,21 @@ import { llmHeaders, newResponseId } from "../marvis/protocol.mjs"
 import { parseServedMeta, hasServedMeta, formatServedMeta } from "../marvis/served.mjs"
 import { modelRouteEnabled, routeModel } from "../marvis/model-route.mjs"
 import { riskCooldownRemainingMs, recordRiskBlock, clearRiskCooldown } from "../marvis/cooldown.mjs"
+import { createRequestGate, GateDrainedError, GateTimeoutError } from "../marvis/request-gate.mjs"
 import { normalizeTools } from "../marvis/tool-schema.mjs"
 import { InvalidImageError, normalizeMessages } from "../marvis/images.mjs"
+
+/** 跨 loaderHook 实例共享：按 guid 限制并发/短窗口启动次数（见 request-gate.mjs） */
+const requestGate = createRequestGate()
+
+/** 排队期间命中了冷却；外层转成本地 403 risk_blocked */
+class GateBlockedError extends Error {
+  constructor(remainingMs) {
+    super("request gate blocked by cooldown")
+    this.name = "GateBlockedError"
+    this.remainingMs = remainingMs
+  }
+}
 
 /**
  * 上游说「模型不行」的信号 —— 只收**模型级**的，映射成 404（搁置这个模型，不打死账号）。
@@ -432,6 +445,12 @@ export function loaderHook(input, options = {}) {
         }
         /** 上游返回 4100404：记一次设备级冷却并统一返回 403 risk_blocked（主流程与兜底重试共用） */
         const riskBlockedResponse = (text) => {
+          // 设备已经撞风控：清掉这个 guid 的排队请求，别让它们冷却后继续补发
+          try {
+            requestGate.drain(creds.guid)
+          } catch {
+            /* 清队列失败不影响返回 403 */
+          }
           let cooldownNote = ""
           try {
             const info = recordRiskBlock(creds.guid, "")
@@ -469,6 +488,20 @@ export function loaderHook(input, options = {}) {
          * 看起来像另一个故障，排查时会被带偏。
          */
         const callUpstream = async (payload) => {
+          let gateRelease
+          try {
+            gateRelease = await requestGate.acquire(creds.guid, { signal: init?.signal })
+          } catch (err) {
+            if (err instanceof GateDrainedError) {
+              const remain = riskCooldownRemainingMs(creds.guid, "")
+              throw new GateBlockedError(remain > 0 ? remain : 1)
+            }
+            throw err
+          }
+          try {
+            // 排队期间可能已经有并发请求撞上 4100404 并写入冷却：放行前再查一次
+            const cooldownAfterWait = riskCooldownRemainingMs(creds.guid, "")
+            if (cooldownAfterWait > 0) throw new GateBlockedError(cooldownAfterWait)
           let headers
           try {
             // uskey 必须与本次请求上下文（conv/resp/scene/model/nonce/openid）绑定。
@@ -564,6 +597,9 @@ export function loaderHook(input, options = {}) {
             /* 观测失败不影响响应 */
           }
           return res
+          } finally {
+            gateRelease()
+          }
         }
 
         /** 上游给流式响应时带的是 text/plain，但 body 是标准 SSE —— 归一化 content-type */
@@ -605,7 +641,13 @@ export function loaderHook(input, options = {}) {
               })
             }
             return null
-          } catch {
+          } catch (err) {
+            if (err instanceof GateBlockedError) return cooldownLocalResponse(err.remainingMs)
+            if (err instanceof GateTimeoutError) {
+              return errorResponse(429, "rate_limited", "同一设备并发请求排队超时，请稍后重试。", {
+                "Retry-After": "5",
+              })
+            }
             return null
           }
         }
@@ -689,6 +731,12 @@ export function loaderHook(input, options = {}) {
         try {
           response = await callUpstream(body)
         } catch (err) {
+          if (err instanceof GateBlockedError) return cooldownLocalResponse(err.remainingMs)
+          if (err instanceof GateTimeoutError) {
+            return errorResponse(429, "rate_limited", "同一设备并发请求排队超时，请稍后重试。", {
+              "Retry-After": "5",
+            })
+          }
           if (err instanceof HeaderUnavailable) {
             return errorResponse(503, "header_unavailable", `请求头构造失败：${err.message}`)
           }

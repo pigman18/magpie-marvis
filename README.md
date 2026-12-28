@@ -163,6 +163,11 @@ magpie plugin add pigman18/magpie-marvis
 | `MARVIS_MODEL_LEVEL` | 空（不发送） | 显式设置后请求头才带 `Marvis-Model-Level`；默认不发 |
 | `MARVIS_COOLDOWN_FILE` | 系统临时目录/`magpie-marvis-cooldown.json` | 设备级 4100404 冷却状态文件路径 |
 | `MARVIS_COOLDOWN_DISABLE` | 关 | 设为 `1` 禁用冷却判定与状态写入（仅测试用） |
+| `MARVIS_REQ_GATE` | 开 | 设为 `off` 关闭每设备请求闸门（仅测试用） |
+| `MARVIS_REQ_INFLIGHT` | `2` | 同一设备同时在途的上游请求上限 |
+| `MARVIS_REQ_BURST` | `2` | 同一设备在滑动窗口内最多启动的请求数 |
+| `MARVIS_REQ_WINDOW_MS` | `5000` | 滑动窗口毫秒数（默认允许几秒内并发 2 个） |
+| `MARVIS_REQ_MAX_WAIT_MS` | `120000` | 排队等待上限，超时返回本地 429 |
 
 更多环境变量见 [src/marvis/protocol.mjs](./src/marvis/protocol.mjs) 与 [src/marvis/fingerprint.mjs](./src/marvis/fingerprint.mjs) 顶部注释。
 
@@ -187,6 +192,7 @@ Marvis 免费账号每天 **1000 万计费 token**：
 - `4100404`（插件返回 `403 risk_blocked`）是上游请求风控拦截，**不是登录失效或密钥错误**。插件对 `4100404` fail-fast，不自动重试，避免放大风控。
 - **Linux 设备凭证实测警示（2026-12-25）**：Linux 上首次用 QQ 登录并手动填写设备凭证可用；之后改用微信登录触发 `4100404`，提供凭证的原机器也被连带风控。不要在 Linux 上频繁切换 QQ / 微信登录；详见 [FIX-4100404.md](./FIX-4100404.md)。
 - **设备级自动冷却**：首次 4100404 冷却 10 分钟，上一轮结束后再次触发翻倍（20 / 40 / 80，封顶 2 小时；同一轮冷却内的并发重复不升级）；冷却期内同一设备（guid）的所有账号本地直接返回 `403 risk_blocked`、不再向上游发请求；补全请求上游成功（2xx，含流式）后清除冷却。状态文件在系统临时目录 `magpie-marvis-cooldown.json`，可用 `MARVIS_COOLDOWN_FILE` 覆盖，`MARVIS_COOLDOWN_DISABLE=1` 仅测试用。
+- **每设备请求闸门**：同一设备同时在途最多 2 个上游请求，且任意 5 秒窗口内最多启动 2 个（前两个可立即并发，其余 FIFO 排队）；收到响应头即释放并发槽，不阻塞流式回答；4100404 冷却触发时清空该设备等待队列。可用上表 `MARVIS_REQ_*` 调整。
 - 先确认：**最新版 Marvis 客户端已安装并登录**、`qimei36` 可读取、`MARVIS_USKEY_MODE` 正确；再只发**一次**请求验证，不要连续重试或并发压测。
 - 如果仍然 `4100404`：停用并等待冷却（数分钟到数小时，严重时 1–3 天），先在本机官方客户端确认恢复。
 - 官方客户端当前仍可用原生 Beacon 协议；插件默认（`auto`）优先走官方 sandbox 链路复现 524 字符 uskey，找不到官方沙箱时才回落纯 JS 本地 uskey。真实风控下的放行情况仍以直连实测为准。
