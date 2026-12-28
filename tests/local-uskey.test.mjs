@@ -1,4 +1,6 @@
-// tests/local-uskey.test.mjs —— 纯 JS 本地 uskey（MiraiHub 算法）离线锁
+// tests/local-uskey.test.mjs —— 纯 JS 本地 504 uskey（MiraiHub 算法）单元测试
+//
+// ⚠ 504 本地算法仅保留用于单元测试对拍；运行时（fingerprint/protocol）不会调用本文件。
 //
 // 固定向量来自参考实现（MiraiHub / facron2004/magpie-marvis）对拍结果；
 // 同一组输入与随机量必须逐字节复现 504 字符输出。全部离线，不发网络请求。
@@ -6,13 +8,11 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 
-process.env.MARVIS_USKEY_MODE = "local"
 process.env.MARVIS_NATIVE_DIR = "Z:\\__no_such_marvis_native__"
 delete process.env.MARVIS_USKEY_URL
 delete process.env.MARVIS_ALLOW_RANDOM_USKEY
 
 const { mintUskey, USKEY_LENGTH } = await import("../src/marvis/local-uskey.mjs")
-const { getUskey, fingerprintStatus, fingerprintHint } = await import("../src/marvis/fingerprint.mjs")
 
 const QIMEI = "ae4d11adae8bf584ed1aed8730001911ac06"
 const BUS_INFO =
@@ -56,42 +56,4 @@ test("busInfo 变化会改变 uskey；非法 qimei36 / 空 busInfo 直接抛错"
     assert.throws(() => mintUskey(bad, BUS_INFO), /qimei36|36 位/, JSON.stringify(bad))
   }
   assert.throws(() => mintUskey(QIMEI, ""), /busInfo/)
-})
-
-test("fingerprint 默认 local 模式：qimei36 存在时产出 504 字符 uskey", async () => {
-  process.env.MARVIS_QIMEI36 = QIMEI
-  const ticket = await getUskey(BUS_INFO, "1.60.3800.870", { login_type: "6" })
-  assert.equal(ticket.length, 504)
-  const status = fingerprintStatus()
-  assert.equal(status.mode, "local")
-  assert.equal(status.localReady, true)
-  assert.equal(status.backend, "local")
-  assert.match(fingerprintHint(), /纯 JS 本地/)
-})
-
-test("fingerprint 默认 local 模式：qimei36 缺失 / 格式无效时明确报错，不静默随机", async () => {
-  process.env.MARVIS_QIMEI36 = "not-a-valid-qimei"
-  await assert.rejects(
-    () => getUskey(BUS_INFO, "1.60.3800.870", { login_type: "6" }),
-    /MARVIS_USKEY_MODE=local|qimei36/,
-  )
-  const status = fingerprintStatus()
-  assert.equal(status.mode, "local")
-  assert.equal(status.localReady, false)
-  assert.equal(status.backend, "none")
-  process.env.MARVIS_QIMEI36 = QIMEI
-})
-
-test("本地模式只有显式 MARVIS_ALLOW_RANDOM_USKEY=1 才允许随机兜底", async () => {
-  process.env.MARVIS_QIMEI36 = "bad"
-  assert.equal(fingerprintStatus().backend, "none", "未开随机兜底时 backend=none")
-  process.env.MARVIS_ALLOW_RANDOM_USKEY = "1"
-  try {
-    const ticket = await getUskey(BUS_INFO, "1.60.3800.870", { login_type: "6" })
-    assert.ok(ticket.length > 0, "显式开发开关才返回随机串")
-    assert.equal(fingerprintStatus().backend, "random")
-  } finally {
-    delete process.env.MARVIS_ALLOW_RANDOM_USKEY
-    process.env.MARVIS_QIMEI36 = QIMEI
-  }
 })

@@ -123,7 +123,68 @@ function logFiles() {
   return files
 }
 
-function parseLog(text) {
+/**
+ * 从一行 `account.onLoginStateChanged` 的 Rust Debug `raw_params` 里取字段。
+ * 2026-12-29 实测格式（MarvisHost.log）：
+ *   raw_params=Some(Object {"accessToken": String("mv_..."), "action": String("login"),
+ *     "expireTime": Number(1801071828), "guid": String("a949..."),
+ *     "loginType": String("Marvis"), "openId": String("55C0..."),
+ *     "qimei36": String("a90c..."), "refreshToken": String("...")})
+ * 旧格式是普通 JSON `"openid":"..."` / `"accessToken":"..."`；两种都认。
+ *
+ * @param {string} line
+ * @returns {{ openid: string, accessToken: string, refreshToken: string, guid: string, expiresAt: number, loginType: string, server: string } | null}
+ */
+function parseLoginStateLine(line) {
+  const text = String(line ?? "")
+  if (!text) return null
+  const str = (name) => {
+    const rx = new RegExp(`"${name}"\\s*:\\s*(?:String\\("([^"]*)"\\)|"([^"]*)")`)
+    const m = rx.exec(text)
+    return m ? (m[1] ?? m[2] ?? "") : ""
+  }
+  const num = (name) => {
+    const rx = new RegExp(`"${name}"\\s*:\\s*(?:Number\\((\\d+)\\)|(\\d+))`)
+    const m = rx.exec(text)
+    return m ? Number(m[1] ?? m[2] ?? 0) : 0
+  }
+  const openid = str("openId") || str("openid") || str("open_id")
+  const accessToken = str("accessToken") || str("access_token")
+  if (!openid || !accessToken) return null
+  const guid = str("guid").toLowerCase()
+  const expire = num("expireTime") || num("access_token_expire_time")
+  return {
+    openid,
+    accessToken,
+    refreshToken: str("refreshToken") || str("refresh_token"),
+    guid: /^[0-9a-f]{32}$/i.test(guid) ? guid : "",
+    expiresAt: expire ? expire * 1000 : 0,
+    loginType: "6",
+    server: "client-log",
+  }
+}
+
+/**
+ * 解析 MarvisHost.log：
+ *   1. 优先取最后一条带 accessToken 的 `account.onLoginStateChanged` raw_params（2026-12-29 客户端格式）；
+ *   2. 旧日志格式回退到 `open_id=... login_type=... guid=... expire_time=...` + 请求头里的 token。
+ *
+ * @param {string} text
+ */
+export function parseClientLog(text) {
+  let latest = null
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    if (!line.includes("account.onLoginStateChanged")) continue
+    if (!line.includes("accessToken") || !(line.includes("openId") || line.includes("openid"))) continue
+    const parsed = parseLoginStateLine(line)
+    if (parsed?.openid && parsed?.accessToken) latest = parsed
+  }
+  if (latest) {
+    if (!latest.guid) latest.guid = clientGuidFromText(text)
+    if (!latest.expiresAt) latest.expiresAt = Date.now() + 30 * 24 * 3600 * 1000
+    return latest
+  }
+
   let last = null
   for (const m of text.matchAll(LOGIN_RX)) last = m
   if (!last) return null
@@ -143,10 +204,20 @@ function parseLog(text) {
   return { openid, accessToken: token, guid, refreshToken, expiresAt, loginType: "6", server: "client-log" }
 }
 
+function clientGuidFromText(text) {
+  let guid = ""
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    if (!line.includes("account.onLoginStateChanged")) continue
+    const m = /"guid"\s*:\s*(?:String\("([0-9a-fA-F]{32})"\)|"([0-9a-fA-F]{32})")/.exec(line)
+    if (m) guid = (m[1] ?? m[2] ?? "").toLowerCase()
+  }
+  return guid
+}
+
 export function readClientLog() {
   for (const { path, mtime } of logFiles()) {
     try {
-      const acct = parseLog(readFileSync(path, "utf8"))
+      const acct = parseClientLog(readFileSync(path, "utf8"))
       if (acct) return { ...acct, mtime }
     } catch {
       /* next */

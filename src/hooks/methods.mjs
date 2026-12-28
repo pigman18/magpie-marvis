@@ -30,6 +30,7 @@ import { openIsolatedLogin, findBrowser } from "../marvis/browser.mjs"
 import { resolveAccount } from "../account-name.mjs"
 import { importFromDesktop, desktopAvailable } from "../marvis/desktop.mjs"
 import { fetchUserProfile, accountLabel } from "../marvis/profile.mjs"
+import { runLoginInit } from "../marvis/login-init.mjs"
 import { getClientAccount, resolveClientAccount, maskOpenid } from "../marvis/client-login.mjs"
 
 /**
@@ -119,6 +120,23 @@ async function withProfile(acct, loginType) {
   }
 }
 
+/**
+ * 登录成功后补发官方客户端同款 `/v3` 初始化请求（配置/开关/记录白名单/自定义模型列表）。
+ * 失败绝不阻塞登录；结果摘要见 `~/.cache/magpie/marvis-login-init.json`。
+ *
+ * @param {any} acct
+ * @param {"QC" | "WX"} loginType
+ */
+async function withLoginInit(acct, loginType) {
+  const loginTypeCode = String(acct.loginType ?? LOGIN_TYPE[loginType] ?? "1")
+  try {
+    await runLoginInit({ ...acct, loginType: loginTypeCode })
+  } catch {
+    // runLoginInit 自身已吞掉错误，这里只是双保险
+  }
+  return acct
+}
+
 /** 授权页登录（QQ / 微信），走隔离浏览器 */
 function oauthLogin(loginType, label, instructions) {  return {
     type: "oauth",
@@ -175,6 +193,10 @@ function oauthLogin(loginType, label, instructions) {  return {
             // ⚠ guid 必须是**这次登录生成的那个**：token 会绑定到它
             acct = await parseCallback(callbackUrl, body, { loginType, guid: virtualGuid })
             acct = await withProfile({ ...acct, guid: virtualGuid }, loginType)
+            acct = await withLoginInit(
+              { ...acct, guid: virtualGuid, loginType: acct.loginType ?? LOGIN_TYPE[loginType] ?? "1" },
+              loginType,
+            )
           } catch (err) {
             const msg = String(err?.message ?? err)
             // -109 = 参数检查没过（不该再出现；出现就是真 bug，别让用户误以为是 code 过期）
@@ -238,7 +260,9 @@ function manualPasteLogin(loginType, label, instructions) {
           }
           try {
             const acct = await withProfile(await parseCallback(pasted, "", { loginType, guid }), loginType)
-            return authOf({ ...acct, guid, loginType: acct.loginType ?? LOGIN_TYPE[loginType] ?? "1" })
+            const withType = { ...acct, guid, loginType: acct.loginType ?? LOGIN_TYPE[loginType] ?? "1" }
+            await withLoginInit(withType, loginType)
+            return authOf(withType)
           } catch (err) {
             // 换取失败（网络/上游抖动/上游临时错误）：把 state→guid 放回去，允许同一条回调地址重试
             pendingManual.remember(state, guid)

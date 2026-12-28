@@ -24,6 +24,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { deviceGuid } from "./login.mjs"
 import { WX_TTL_MS, ttlFor } from "./expiry.mjs"
+import { readClientLog } from "./client-login.mjs"
 
 /** 探查本机是否有 Marvis 客户端在跑 */
 export async function desktopAvailable() {
@@ -171,6 +172,17 @@ export async function importFromDesktop() {
     throw new Error("没找到运行中的 Marvis 客户端。请先打开 Marvis 并登录，或改用 QQ / 微信 登录。")
   }
 
+  // 2026-12-29：新客户端把完整登录态写进 MarvisHost.log 的 account.onLoginStateChanged
+  // raw_params；若日志最近 10 分钟内刚写入登录态，直接返回，避免扫描进程内存耗时/漏检。
+  try {
+    const recent = readClientLog()
+    if (recent && recent.expiresAt > Date.now() && Date.now() - Number(recent.mtime ?? 0) <= 10 * 60_000) {
+      return recent
+    }
+  } catch {
+    /* 日志读不到就继续扫内存 */
+  }
+
   const dir = mkdtempSync(join(tmpdir(), "magpie-marvis-scan-"))
   try {
     writeFileSync(join(dir, "Scan.cs"), CS, "utf8")
@@ -192,6 +204,16 @@ export async function importFromDesktop() {
       const text = b64 ? Buffer.from(b64, "base64").toString("utf8") : ""
       const acct = parseLoginState(text)
       if (acct) return acct
+    }
+
+    // 2026-12-29 实测：客户端新登录态在 MarvisHost.log 的 account.onLoginStateChanged
+    // raw_params 里以 Rust Debug 形式出现（accessToken/openId/guid/refreshToken），
+    // 进程内存里可能已经没有旧的 cookie 串；内存扫不到时回退读最新登录日志。
+    try {
+      const fromLog = readClientLog()
+      if (fromLog) return fromLog
+    } catch {
+      /* 回退失败仍报原始错误 */
     }
 
     throw new Error(
@@ -255,5 +277,32 @@ export function parseLoginState(text) {
       expiresAt: Date.now() + WX_TTL_MS,
     }
   }
+  // 形态 3：2026-12-29 新客户端对象（Rust Debug / JSON 均可）：
+  // `"openId": String("55C0..."), ... "accessToken": String("mv_...")`（字段顺序不固定）
+  const strField = (name) => {
+    const rx = new RegExp(`"${name}"\\s*:\\s*(?:String\\("([^"]*)"\\)|"([^"]*)")`)
+    const mm = rx.exec(text)
+    return mm ? (mm[1] ?? mm[2] ?? "") : ""
+  }
+  const token3 = strField("accessToken")
+  const openid3 = strField("openId") || strField("openid")
+  if (token3 && /^[0-9A-Za-z_-]{16,64}$/.test(openid3)) {
+    const numField = (name) => {
+      const rx = new RegExp(`"${name}"\\s*:\\s*(?:Number\\((\\d+)\\)|(\\d+))`)
+      const mm = rx.exec(text)
+      return mm ? Number(mm[1] ?? mm[2] ?? 0) : 0
+    }
+    const expire3 = numField("expireTime") || 0
+    const guid3 = strField("guid").toLowerCase()
+    return {
+      openid: openid3,
+      accessToken: token3,
+      refreshToken: strField("refreshToken") || undefined,
+      loginType: "1",
+      guid: /^[0-9a-f]{32}$/i.test(guid3) ? guid3 : guid,
+      expiresAt: expire3 ? expire3 * 1000 : Date.now() + WX_TTL_MS,
+    }
+  }
+
   return null
 }

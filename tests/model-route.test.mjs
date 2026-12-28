@@ -6,7 +6,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 
-process.env.MARVIS_USKEY_MODE = "local"
+process.env.MARVIS_USKEY_MODE = "offline"
 process.env.MARVIS_NATIVE_DIR = "Z:\\__no_such_marvis_native__"
 process.env.MARVIS_QIMEI36 = "0123456789abcdef0123456789abcdef0123"
 process.env.MARVIS_CLIENT_VERSION = "1.60.3800.870"
