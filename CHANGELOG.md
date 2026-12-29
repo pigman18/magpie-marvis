@@ -3,6 +3,16 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 格式与规矩见 [UPDATING.md](./UPDATING.md)。
 
+## 0.5.1 — 2026-12-29
+
+**精简模型表（去掉 7 个重复转发的旧槽位）**
+
+- 删除 `deepseek-v4-pro-external`、`deepseek-v4-pro-official`、`hy3-preview-agent-real`、`file-auto`、`computer-auto`、`browser-auto`、`app-auto`：zhuweiyou 2026-12-29 直连逐槽位实测它们只是转发到 `deepseek-v4.1-flash-external`（`hy3-preview-agent-real` → `hy4-flash`）的重复条目。
+- 模型表共 11 条（10 对话 + 1 文生图）；用户旧配置里已有的这些槽位在合并配置时仍原样保留，不本地 404。
+- README / registry 摘要同步模型列表。
+
+> 起因：zhuweiyou/magpie-marvis 的 PR #14 精简模型列表后同步跟进。
+
 ## 0.5.0 — 2026-12-29
 
 **恢复维护 + 新增模型槽位与文生图**

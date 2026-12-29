@@ -27,9 +27,9 @@
 
 ## 特性
 
-- **18 个模型槽位（17 个对话 + 1 个文生图）**：`deepseek-v4.1-flash-official`（**默认 / 优先派遣**）、`deepseek-v4.1-flash-external`、`deepseek-v4.1-flash-router`、`deepseek-v4-pro-external`、`deepseek-v4-flash-official`、`deepseek-v4-pro-official`、`hy3-preview-agent-real`、`auto`（`main-auto` 动态路由）、`file-auto`、`computer-auto`、`browser-auto`、`app-auto`、`deepseek-v4-flash-volcengine`、`hy4`、`hy4-flash`、`HY-Vision-2.0-instruct`、`qwen3-vision`、`marvis-image`（文生图）。
+- **11 个模型槽位（10 个对话 + 1 个文生图）**：`deepseek-v4.1-flash-official`（**默认 / 优先派遣**）、`deepseek-v4.1-flash-external`、`deepseek-v4.1-flash-router`、`deepseek-v4-flash-official`、`auto`（`main-auto` 动态路由）、`deepseek-v4-flash-volcengine`、`hy4`、`hy4-flash`、`HY-Vision-2.0-instruct`、`qwen3-vision`、`marvis-image`（文生图）。
 - **图片能力**（2026-12-19 实测）：
-  - 原生支持图片：`deepseek-v4.1-flash-official`、`deepseek-v4.1-flash-external`、`deepseek-v4.1-flash-router`、`deepseek-v4-pro-external`、`hy4`、`hy4-flash`、`HY-Vision-2.0-instruct`、`qwen3-vision`
+  - 原生支持图片：`deepseek-v4.1-flash-official`、`deepseek-v4.1-flash-external`、`deepseek-v4.1-flash-router`、`deepseek-v4-flash-official`、`hy4`、`hy4-flash`、`HY-Vision-2.0-instruct`、`qwen3-vision`
   - 不支持图片：`deepseek-v4-flash-volcengine`、`main-auto`（动态路由，落点不保证原生识图）；插件不做视觉桥接
 - **文生图**：`marvis-image` 走 `/v1/images/generations`（Marvis A2A `vedas.image`），返回 OpenAI images 形状的 `b64_json`；详见下文「文生图」。
 - **流式** SSE、**思考** `reasoning_content`、**工具调用** function calling、**系统提示词**可替换。
@@ -73,15 +73,8 @@ magpie plugin add pigman18/magpie-marvis
 | `deepseek-v4.1-flash-official` | 同名 | ✅ **优先派遣** | ✅ 原生 | vision + tools + reasoning（low/high/max） |
 | `deepseek-v4.1-flash-external` | 同名 |  | ✅ 原生 | vision + tools + reasoning（low/high/max） |
 | `deepseek-v4.1-flash-router` | 同名 |  | ✅ 原生 | vision + tools + reasoning（low/high/max） |
-| `deepseek-v4-pro-external` | 同名 |  | ✅ 原生 | vision + tools + reasoning（low/high/max） |
-| `deepseek-v4-flash-official` | 同名 |  | ✅ 原生 | vision + tools + reasoning（low/high/max）；实际落点 1214，思考量偏大 |
-| `deepseek-v4-pro-official` | 同名 |  | ✅ 原生 | vision + tools + reasoning（low/high/max） |
-| `hy3-preview-agent-real` | 同名 |  | ✅ 原生 | vision + tools + reasoning（low/high/max） |
+| `deepseek-v4-flash-official` | 同名 |  | ✅ 原生 | vision + tools + reasoning（low/high/max）；思考量偏大，首字可能较慢 |
 | `main-auto` | `auto` |  | ❌ 不保证 | 服务端按难度动态路由（L1/L2）；工具 + 思考 |
-| `file-auto` | 同名 |  | ✅ 原生 | vision + tools + reasoning（low/high/max） |
-| `computer-auto` | 同名 |  | ✅ 原生 | vision + tools + reasoning（low/high/max） |
-| `browser-auto` | 同名 |  | ✅ 原生 | vision + tools + reasoning（low/high/max） |
-| `app-auto` | 同名 |  | ✅ 原生 | vision + tools + reasoning（low/high/max） |
 | `deepseek-v4-flash-volcengine` | 同名 |  | ❌ 纯文本 | 工具 + 思考（low/high/max）；不支持图片 |
 | `hy4` | 同名 |  | ✅ 原生 | vision + tools + reasoning（low/high/max） |
 | `hy4-flash` | 同名 |  | ✅ 原生 | vision + tools + reasoning（low/high/max） |
@@ -90,7 +83,7 @@ magpie plugin add pigman18/magpie-marvis
 | `marvis-image` | 同名 |  | — | 文生图（`/v1/images/generations`）；不能当对话模型用 |
 
 - **优先派遣**：`deepseek-v4.1-flash-official` 是插件默认模型（`DEFAULT_MODEL`）并排第一；缺省/未指定模型时优先使用它。
-- 0.5.0 新增的 7 个对话槽位与 `marvis-image` 文生图移植自 [zhuweiyou/magpie-marvis](https://github.com/zhuweiyou/magpie-marvis) 的模型表。
+- 0.5.0 新增的 `deepseek-v4-flash-official` 与 `marvis-image` 文生图移植自 [zhuweiyou/magpie-marvis](https://github.com/zhuweiyou/magpie-marvis) 的模型表；其 2026-12-29 实测去掉了只转发到同一后端的旧槽位（pro-external / pro-official / hy3-preview-agent-real / 4 个 `*-auto`），本仓库同步去掉。
 - 0.4.0 是全新实现：不再兼容旧版 18 槽位、旧模型显示名、旧数字下标别名或旧请求形状。
 - `main-auto` 没有固定模型；实际落点看响应头/流式首帧。
 
@@ -129,9 +122,9 @@ magpie plugin add pigman18/magpie-marvis
 
 视觉桥接已移除；插件**只做图片输入格式归一**（URL / 裸 base64 / Anthropic image 转成 data URI），不再自动调用其他视觉模型生成描述。
 
-- 原生支持图片的槽位：`deepseek-v4.1-flash-official`、`deepseek-v4.1-flash-external`、`hy4`、`hy4-flash`、`HY-Vision-2.0-instruct`、`qwen3-vision`。
+- 原生支持图片的槽位：`deepseek-v4.1-flash-official`、`deepseek-v4.1-flash-external`、`deepseek-v4.1-flash-router`、`deepseek-v4-flash-official`、`hy4`、`hy4-flash`、`HY-Vision-2.0-instruct`、`qwen3-vision`。
 - 不支持图片的槽位：`deepseek-v4-flash-volcengine`、`main-auto`（动态路由）。
-- 0.5.0 新增的 7 个对话槽位（`deepseek-v4-flash-official`、`deepseek-v4-pro-official`、`hy3-preview-agent-real`、4 个 `*-auto`）按移植的模型表声明均支持 vision。
+- 0.5.0 新增的 `deepseek-v4-flash-official` 按模型表声明支持 vision。
 - 图片输入无法转换（无效/私网 URL/超过 20 MiB 等）时，本地返回 `400 invalid_image`。
 - 需要看图请直接选择原生视觉槽位；插件不再提供「视觉模型」面板或 `400 vision_model_required` 闸门。
 

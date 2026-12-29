@@ -90,23 +90,16 @@ test("denylist 之外的手工槽位保留：TABLE 是展示目录，不是可�
 
 // ── 2. 当前 10 条模型表 / 显示名 / 槽位归一 ─────────────────────────
 
-test("默认表 18 条，显示名与槽位对应正确", () => {
-  assert.equal(defaultKeys.length, 18)
+test("默认表 11 条，显示名与槽位对应正确", () => {
+  assert.equal(defaultKeys.length, 11)
   assert.deepEqual(defaultKeys, [
     "HY-Vision-2.0-instruct",
-    "app-auto",
     "auto",
-    "browser-auto",
-    "computer-auto",
     "deepseek-v4-flash-official",
     "deepseek-v4-flash-volcengine",
-    "deepseek-v4-pro-external",
-    "deepseek-v4-pro-official",
     "deepseek-v4.1-flash-external",
     "deepseek-v4.1-flash-official",
     "deepseek-v4.1-flash-router",
-    "file-auto",
-    "hy3-preview-agent-real",
     "hy4",
     "hy4-flash",
     "marvis-image",
@@ -217,7 +210,7 @@ test("mergeModels 不会把旧数字下标 key 归一成模型（无可用名字
 test("带 reasoning 的 8 条模型声明 low/high/max 三挡；HY-Vision / qwen3-vision 不声明", () => {
   const withVariants = [
     "auto",
-    "deepseek-v4-pro-external",
+    "deepseek-v4-flash-official",
     "deepseek-v4.1-flash-external",
     "deepseek-v4.1-flash-official",
     "deepseek-v4.1-flash-router",
@@ -247,7 +240,7 @@ test("带 reasoning 的 8 条模型声明 low/high/max 三挡；HY-Vision / qwen
 test("能力表：7 个 vision+tools+reasoning；volcengine 纯文本；HY-Vision 仅 vision；qwen3-vision vision+tools 无 reasoning", () => {
   for (const name of [
     "auto",
-    "deepseek-v4-pro-external",
+    "deepseek-v4-flash-official",
     "deepseek-v4.1-flash-external",
     "deepseek-v4.1-flash-official",
     "deepseek-v4.1-flash-router",

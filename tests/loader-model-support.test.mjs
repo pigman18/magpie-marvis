@@ -226,8 +226,8 @@ test("内部槽位 main-auto 本身仍被接受（兼容旧配置），但显示
   }
 })
 
-test("TABLE 里 18 条槽位 / 显示名全部放行（marvis-image 除外；当前正常的模型不许被闸掉）", async () => {
-  assert.equal(Object.keys(DISPLAY_BY_SLOT).length, 18)
+test("TABLE 里 11 条槽位 / 显示名全部放行（marvis-image 除外；当前正常的模型不许被闸掉）", async () => {
+  assert.equal(Object.keys(DISPLAY_BY_SLOT).length, 11)
 
   const cases = []
   for (const [slot, display] of Object.entries(DISPLAY_BY_SLOT)) {
