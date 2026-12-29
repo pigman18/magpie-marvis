@@ -5,7 +5,7 @@
 //   推理   /v1/chat/completions   （OpenAI 兼容，不需要 UAL 签名）
 //   业务   /v3/*                  （钱包、用户信息；需要 md5 签名）
 //
-// ⚠ 模型表对应 Marvis 1.60.3800.x 客户端公共槽位 + 已实测可请求槽位（18 条：17 个对话槽位 + 1 个文生图模型 marvis-image）。
+// ⚠ 模型表对应 Marvis 1.60.3800.x 客户端公共槽位 + 已实测可请求槽位（11 条：10 个对话槽位 + 1 个文生图模型 marvis-image）。
 //   `model` 字段填的是**槽位名**，服务端再路由到真实模型
 //   （例：`main-auto` 按难度动态路由到 `deepseek-v4.1-flash-external` 或 `server:290773`）。
 //   响应头 `Marvis-Actual-Model` / `Marvis-Routed-Model` 与响应体 `model` 才是实际模型。
@@ -97,17 +97,10 @@ const TABLE = [
   // 2026-12-27 抓包：官方主对话 main-auto 的响应头实际为 deepseek-v4.1-flash-router，
   // SSE body model 为 deepseek-v4.1-flash-external。router 是路由标签；能力按 V4.1 Flash 家族声明。
   ["deepseek-v4.1-flash-router", "deepseek-v4.1-flash-router", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
-  // 2026-12-27 实测：pro-external 是官方客户端真实槽位；vision 与 tools 已直连实测通过。
-  ["deepseek-v4-pro-external", "deepseek-v4-pro-external", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
-  // 0.5.0 新增：移植自 zhuweiyou/magpie-marvis 的模型表（其 README 标注：deepseek-v4-flash-official 实际落点
-  // deepseek-v4.1-flash-1214；该模型思考量较大，首字可能很慢）。
+  // 0.5.0 新增：移植自 zhuweiyou/magpie-marvis 的模型表（该模型思考量较大，首字可能很慢）。
+  // 其余实测只转发到同一后端的槽位（pro-external / pro-official / hy3-preview-agent-real /
+  // file-auto / computer-auto / browser-auto / app-auto）按作者 2026-12-29 的实测已去掉。
   ["deepseek-v4-flash-official", "deepseek-v4-flash-official", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
-  ["deepseek-v4-pro-official", "deepseek-v4-pro-official", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
-  ["hy3-preview-agent-real", "hy3-preview-agent-real", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
-  ["file-auto", "file-auto", 200_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
-  ["computer-auto", "computer-auto", 200_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
-  ["browser-auto", "browser-auto", 200_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
-  ["app-auto", "app-auto", 200_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
   ["main-auto", "auto", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
   ["deepseek-v4-flash-volcengine", "deepseek-v4-flash-volcengine", 1_000_000, { reasoning: true, tools: true, efforts: ["low", "high", "max"] }],
   ["hy4", "hy4", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
