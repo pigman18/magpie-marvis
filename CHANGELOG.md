@@ -3,6 +3,15 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 格式与规矩见 [UPDATING.md](./UPDATING.md)。
 
+## 0.4.11 — 2026-12-29
+
+**停止维护**
+
+- 本仓库停止维护，0.4.10 是最后一个功能版本；推荐改用 [zhuweiyou/magpie-marvis](https://github.com/zhuweiyou/magpie-marvis)（`magpie plugin add @zhuweiyou/magpie-marvis`）：模型槽位更全（含 deepseek-v4-flash-official → deepseek-v4.1-flash-1214 等）、支持 marvis-image 文生图、纯 JS qimei36 不依赖本机客户端。
+- README、registry 摘要、GitHub 仓库描述同步为停更说明。
+
+> 起因：2026-12-29 对比 zhuweiyou/magpie-marvis 后决定停更并推荐。
+
 ## 0.4.10 — 2026-12-29
 
 **修复（4100406：system 折叠为 user 重试）**
