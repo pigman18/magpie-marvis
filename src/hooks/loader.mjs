@@ -66,6 +66,15 @@ const CONTENT_FILTER_HINT =
   "可检查卡片上的「被上游拒绝时改写首行（403 时兜底重发）」或「每个请求都改写首行」开关。" +
   "还是被拦就把 system 首行原样带到 QQ 群 451129479。"
 
+/**
+ * 4100406（上游不接受 system 角色里的非空白文本，issue #10）重试仍失败时的诊断。
+ * 与上面的「首行内容过滤」分开措辞：4100406 与首行写什么无关，换首行解决不了。
+ */
+const SYSTEM_REJECTED_HINT =
+  "上游拒绝了 system 角色里的非空白内容（4100406 非法请求，不是密钥或登录问题）。" +
+  "插件已把 system / developer 折叠成 user 角色重试一次，仍未通过；" +
+  "还是失败可把 system 首行原样带到 QQ 群 451129479。"
+
 // ── 首行兜底（插件选项 firstLine）────────────────────────────────────
 //
 // 为什么要有它：上游拦的是「system 首行里的身份词对」，而**哪句能过一直在变**。
@@ -305,6 +314,115 @@ function systemFirstLineOf(bodyString) {
     return ""
   }
   return firstLineInBody(json)
+}
+
+/**
+ * 消息内容里有没有非空白文本（字符串或 text 块数组）。
+ * 4100406 只拦「非空白」的 system —— 纯空白的 system 上游本来就放行，不必折。
+ *
+ * @param {unknown} content
+ * @returns {boolean}
+ */
+function hasNonBlankContent(content) {
+  if (typeof content === "string") return content.trim().length > 0
+  if (!Array.isArray(content)) return false
+  return content.some(
+    (block) =>
+      block &&
+      typeof block === "object" &&
+      (block.type === "text" || block.type === "input_text") &&
+      typeof block.text === "string" &&
+      block.text.trim().length > 0,
+  )
+}
+
+/** 把一段 system 文本并进一条消息的 content 前面（原文原样留在后面） */
+function prependToContent(content, text) {
+  if (Array.isArray(content)) return [{ type: "text", text }, ...content]
+  if (typeof content === "string") return text + "\n\n" + content
+  return text
+}
+
+/**
+ * 把请求体里的 system / developer 折叠成 user 角色（issue #10 方案 2）。
+ *
+ * 4100406 的判据是「system 角色里有没有非空白文本」，与首行写什么无关；换首行必然
+ * 还是 403。把 system 的内容折成 user 后上游 200（2026-12-29 issue #10 实测），
+ * 代价是失去原生 system 的优先级保护。
+ *
+ * 做法：
+ *   · messages[] 里 role 为 system / developer 的消息**原位**改成 role: "user"（不增删、不重排，
+ *     保持 tool_calls 相邻结构不变；content 一字不改）
+ *   · 顶层 instructions（/v1/responses）与顶层 system（/v1/messages，字符串或 text 块）
+ *     折入**首条 user**（没有 messages 时折进 input）；随后删掉这两个顶层字段
+ * 没有可折的东西时返回原对象（调用方按引用判断「没改」）。
+ *
+ * @param {object} json
+ * @returns {object}
+ */
+function foldSystemToUser(json) {
+  if (!json || typeof json !== "object") return json
+  let out = json
+  let changed = false
+
+  if (Array.isArray(out.messages)) {
+    let touched = false
+    const messages = out.messages.map((message) => {
+      if (!message || typeof message !== "object") return message
+      if (message.role !== "system" && message.role !== "developer") return message
+      if (!hasNonBlankContent(message.content)) return message
+      touched = true
+      return { ...message, role: "user" }
+    })
+    if (touched) {
+      out = { ...out, messages }
+      changed = true
+    }
+  }
+
+  // 顶层 instructions（/v1/responses）+ 顶层 system（/v1/messages）→ 折入首条 user
+  let topText = ""
+  if (typeof out.instructions === "string" && out.instructions.trim()) topText += out.instructions
+  if (typeof out.system === "string" && out.system.trim()) {
+    topText += (topText ? "\n\n" : "") + out.system
+  } else if (Array.isArray(out.system)) {
+    const sysBlocks = out.system
+      .filter((b) => b && typeof b === "object" && b.type === "text" && typeof b.text === "string" && b.text.trim())
+      .map((b) => b.text)
+    if (sysBlocks.length) topText += (topText ? "\n\n" : "") + sysBlocks.join("\n\n")
+  }
+
+  if (topText) {
+    if (Array.isArray(out.messages)) {
+      const idx = out.messages.findIndex((m) => m && typeof m === "object" && m.role === "user")
+      if (idx >= 0) {
+        const messages = [...out.messages]
+        messages[idx] = { ...messages[idx], content: prependToContent(messages[idx].content, topText) }
+        out = { ...out, messages }
+      } else {
+        out = { ...out, messages: [{ role: "user", content: topText }, ...out.messages] }
+      }
+    } else if (typeof out.input === "string") {
+      out = { ...out, input: topText + "\n\n" + out.input }
+    } else if (Array.isArray(out.input)) {
+      const idx = out.input.findIndex((m) => m && typeof m === "object" && m.role === "user")
+      if (idx >= 0) {
+        const input = [...out.input]
+        input[idx] = { ...input[idx], content: prependToContent(input[idx].content, topText) }
+        out = { ...out, input }
+      } else {
+        out = { ...out, input: [{ role: "user", content: topText }, ...out.input] }
+      }
+    } else {
+      // 既没有 messages 也没有 input：没地方可折，保持原样
+      return changed ? out : json
+    }
+    const { instructions: _dropInstructions, system: _dropSystem, ...rest } = out
+    out = rest
+    changed = true
+  }
+
+  return changed ? out : json
 }
 
 // ⚠ 不要用 TABLE（`DISPLAY_BY_SLOT`）当准入集合。
@@ -548,14 +666,12 @@ export function loaderHook(input, options = {}) {
         }
 
         /**
-         * 403 兜底：把首行换成兜底句，**重试一次**。
+         * 用改写后的请求体重试一次。
          * 成功返回规范化后的响应；失败返回 null（落回统一诊断，不把第二次的错误文本当结果）。
          * 例外：重试撞上 4100404 / 401 时按主流程同样分流——4100404 必须记冷却并返回
          * 403 risk_blocked，不能吞掉它再报成 content_filtered（否则冷却是漏的、宿主会继续换账号打）。
          */
-        const retryWithFallbackFirstLine = async (json) => {
-          const next = withFirstLineInBody(json, firstLine.text)
-          if (next === json) return null // 三处都找不到 system 文本，无从下手
+        const retryWithJson = async (next) => {
           // 并发请求可能刚刚触发 4100404 冷却：重试前重新检查，命中就本地拦下
           const retryCooldownMs = riskCooldownRemainingMs(creds.guid, "")
           if (retryCooldownMs > 0) return cooldownLocalResponse(retryCooldownMs)
@@ -578,6 +694,20 @@ export function loaderHook(input, options = {}) {
           } catch {
             return null
           }
+        }
+
+        /** 403 兜底：把 system 首行换成兜底句，**重试一次**（非 4100406 的「首行内容过滤」路径） */
+        const retryWithFallbackFirstLine = async (json) => {
+          const next = withFirstLineInBody(json, firstLine.text)
+          if (next === json) return null // 三处都找不到 system 文本，无从下手
+          return retryWithJson(next)
+        }
+
+        /** 4100406 兜底：把 system / developer 折叠成 user 角色，**重试一次**（issue #10 方案 2） */
+        const retryWithFoldedSystem = async (json) => {
+          const next = foldSystemToUser(json)
+          if (next === json) return null // 没有可折的 system，无从下手
+          return retryWithJson(next)
         }
 
         // 把当前显示名（如 auto / HY-Vision-2.0-instruct）归一成上游槽位名；
@@ -646,7 +776,12 @@ export function loaderHook(input, options = {}) {
                 }
               }
             }
-            if (changed) body = JSON.stringify(json)
+            if (changed) {
+              body = JSON.stringify(json)
+              // requestJson 必须指向真正发出去的那份 body：always 会把 json 换成新对象
+              // （withFirstLineInBody 返回新对象），不跟上的话 4100406 折叠重试拿的是未改首行的旧对象。
+              requestJson = json
+            }
           }
         }
 
@@ -698,7 +833,16 @@ export function loaderHook(input, options = {}) {
         //   而 403 + 这个组合目前只出现在内容过滤上（模型无权限是 400「无效模型id」）。
         //   宁可多给一句「进群」，也不要把人甩回宿主那句「API 密钥无效」。
         if (response.status === 403 && /非法请求|permission_error/i.test(text)) {
-          // 兜底：把 system 首行换成插件内置首行（`# 角色定位`，取自官方客户端抓包日志）
+          // 4100406：上游不接受 system 角色里的非空白文本（issue #10，2026-12-29）。
+          // 与首行写什么无关——换首行改不掉「system 非空白」，所以这里走折叠 system → user 重试。
+          if (/4100406/.test(text)) {
+            if (requestJson) {
+              const retried = await retryWithFoldedSystem(requestJson)
+              if (retried) return retried
+            }
+            return errorResponse(403, "content_filtered", SYSTEM_REJECTED_HINT)
+          }
+          // 其余 403 兜底：把 system 首行换成插件内置首行（`# 角色定位`，取自官方客户端抓包日志）
           // 重试一次。已经是那句就不白试（省一次请求，也不掩盖真问题）。
           if (firstLine.mode === "blocked" && requestJson && systemFirstLine !== firstLine.text) {
             const retried = await retryWithFallbackFirstLine(requestJson)
