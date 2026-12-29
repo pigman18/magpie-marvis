@@ -1,11 +1,14 @@
 # 腾讯 Marvis · magpie 供应商插件
 
+> [!CAUTION]
+> **本仓库已停止维护（2026-12-29）**，0.4.10 是最后一个功能版本。请改用 [zhuweiyou/magpie-marvis](https://github.com/zhuweiyou/magpie-marvis)（`magpie plugin add @zhuweiyou/magpie-marvis`）：模型槽位更全（含 deepseek-v4-flash-official 等）、支持文生图、纯 JS qimei36 不依赖本机客户端。
+
 把**腾讯 Marvis**（应用宝 AI 助手）的模型网关接进 [magpie](https://usemagpie.ai) / OpenCode —— 不用粘贴 API key，用你的 **QQ / 微信** 登录。
 
 > 非官方插件，与腾讯无关。Marvis 是腾讯的产品，本插件只是把本机已登录的 Marvis 会话接到 magpie。
 > 许可与第三方署名见 [LICENSE](./LICENSE)、[NOTICE.md](./NOTICE.md)、[THIRD-PARTY.md](./THIRD-PARTY.md)。
 >
-> **维护状态：正常维护。** 上游若改协议，本仓库会跟着修；问题请提 issue。
+> **维护状态：已停止维护（2026-12-29）**，推荐使用 [zhuweiyou/magpie-marvis](https://github.com/zhuweiyou/magpie-marvis)。
 
 ---
 
