@@ -33,8 +33,8 @@ import { mergeModels } from "../src/hooks/config.mjs"
 const defaults = staticModels()
 const defaultKeys = Object.keys(defaults).sort()
 
-/** 旧真实槽位：上游仍 200，但不在对外展示目录（TABLE）里 */
-const LEGACY_REAL_SLOTS = ["app-auto", "file-auto", "computer-auto", "browser-auto"]
+/** 默认表外的额外槽位（TABLE 之外，上游可能仍可用）—— 0.5.0 起 app-auto 等已并入默认表 */
+const LEGACY_REAL_SLOTS = ["legacy-slot-a", "legacy-slot-b", "legacy-slot-c", "legacy-slot-d"]
 
 /** 造一条旧真实槽位的配置（形状与 staticModels 的条目一致） */
 function legacyModel(slot, context = 1_000_000) {
@@ -63,7 +63,7 @@ test("对象形态：app-auto 保留，且键 / id / name 不被改名成其他�
   assert.equal(merged["app-auto"].limit.context, 1_000_000, "用户字段原样保留")
 })
 
-test("对象形态：四个旧真实槽位都在，默认 10 条一条不少", () => {
+test("对象形态：默认表外的额外槽位都在，默认 18 条一条不少", () => {
   const user = Object.fromEntries(LEGACY_REAL_SLOTS.map((s) => [s, legacyModel(s)]))
   const merged = mergeModels(defaults, user)
 
@@ -78,22 +78,23 @@ test("对象形态：四个旧真实槽位都在，默认 10 条一条不少", (
   assert.deepEqual(
     Object.keys(merged).sort(),
     [...defaultKeys, ...LEGACY_REAL_SLOTS].sort(),
-    "可见键集合 = 默认表 + 保留的旧真实槽位",
+    "可见键集合 = 默认表 + 保留的额外槽位",
   )
 })
 
 // ── 2. 旧真实槽位必须保留（数组形态）──────────────────────────────
 
-test("数组形态：末尾的 app-auto 保留，不被丢弃", () => {
-  const user = [...Object.values(defaults), legacyModel("app-auto")]
+test("数组形态：末尾的额外槽位保留，不被丢弃", () => {
+  const extra = "legacy-slot-x"
+  const user = [...Object.values(defaults), legacyModel(extra)]
   const merged = mergeModels(defaults, user)
 
-  assert.ok(merged["app-auto"], "数组形态的 app-auto 也必须保留")
-  assert.equal(merged["app-auto"].id, "app-auto")
-  assert.equal(merged["app-auto"].apiId, "app-auto")
+  assert.ok(merged[extra], "数组形态的额外槽位也必须保留")
+  assert.equal(merged[extra].id, extra)
+  assert.equal(merged[extra].apiId, extra)
   assert.deepEqual(
     Object.keys(merged).sort(),
-    [...defaultKeys, "app-auto"].sort(),
+    [...defaultKeys, extra].sort(),
   )
 })
 
@@ -117,32 +118,33 @@ test("denylist：数组形态的 kimi-k2.5 仍被删除", () => {
   assert.deepEqual(Object.keys(merged).sort(), defaultKeys)
 })
 
-test("denylist：不可用条目不得被改写成 app-auto 或其他模型", () => {
+test("denylist：不可用条目不得被改写成其他模型", () => {
   const merged = mergeModels(defaults, { "kimi-k2.5": legacyModel("kimi-k2.5") })
-  assert.equal(merged["app-auto"], undefined, "kimi 不能借 app-auto 的形状活下来")
+  assert.equal(merged["kimi-k2.5"], undefined, "kimi 不能借别的槽位形状活下来")
   assert.deepEqual(Object.keys(merged).sort(), defaultKeys)
 })
 
-test("denylist 与保留共存：混合输入下 kimi 走、app-auto 留", () => {
+test("denylist 与保留共存：混合输入下 kimi 走、额外槽位留", () => {
+  const [a, b] = LEGACY_REAL_SLOTS
   const user = {
     ...defaults,
-    "app-auto": legacyModel("app-auto"),
-    "file-auto": legacyModel("file-auto"),
+    [a]: legacyModel(a),
+    [b]: legacyModel(b),
     "kimi-k2.5": legacyModel("kimi-k2.5"),
   }
   const merged = mergeModels(defaults, user)
-  assert.ok(merged["app-auto"])
-  assert.ok(merged["file-auto"])
+  assert.ok(merged[a])
+  assert.ok(merged[b])
   assert.equal(merged["kimi-k2.5"], undefined)
   assert.deepEqual(
     Object.keys(merged).sort(),
-    [...defaultKeys, "app-auto", "file-auto"].sort(),
+    [...defaultKeys, a, b].sort(),
   )
 })
 
 // ── 4. 旧数字下标 0..7 在 0.4.0 不再映射 ─────────────────────────
 
-test("旧数字下标 0..7 不再映射：纯数字键被丢弃，默认 10 条仍补齐", () => {
+test("旧数字下标 0..7 不再映射：纯数字键被丢弃，默认 18 条仍补齐", () => {
   const list = Object.values(defaults)
   const user = Object.fromEntries(
     list.map((m, i) => [String(i), { id: String(i), name: String(i), limit: { context: 123_456 } }]),
@@ -203,11 +205,11 @@ test("mergeModels 输出里 main-auto 只允许出现在 apiId", () => {
   assert.equal(merged["auto"].apiId, "main-auto", "apiId 才允许是槽位名")
 })
 
-test("staticModels() / providerModels() 仍只有 10 个真实显示模型且 main-auto 不可见", () => {
+test("staticModels() / providerModels() 仍是 18 个真实显示模型且 main-auto 不可见", () => {
   const statics = staticModels()
   const providers = providerModels()
-  assert.equal(Object.keys(statics).length, 10, "对外静态目录仍是 10 条")
-  assert.equal(Object.keys(providers).length, 10, "provider 模型目录仍是 10 条")
+  assert.equal(Object.keys(statics).length, 18, "对外静态目录是 18 条")
+  assert.equal(Object.keys(providers).length, 18, "provider 模型目录是 18 条")
   assert.deepEqual(Object.keys(statics).sort(), defaultKeys)
 
   for (const [key, model] of [...Object.entries(statics), ...Object.entries(providers)]) {

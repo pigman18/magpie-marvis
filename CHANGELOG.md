@@ -3,6 +3,17 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 格式与规矩见 [UPDATING.md](./UPDATING.md)。
 
+## 0.5.0 — 2026-12-29
+
+**恢复维护 + 新增模型槽位与文生图**
+
+- 恢复为个人自用维护（撤销 0.4.11 的停更说明）；优先推荐使用 [zhuweiyou/magpie-marvis](https://github.com/zhuweiyou/magpie-marvis)。
+- 新增 7 个对话槽位：`deepseek-v4-flash-official`（实际落点 1214）、`deepseek-v4-pro-official`、`hy3-preview-agent-real`、`file-auto`、`computer-auto`、`browser-auto`、`app-auto`。
+- 新增文生图模型 `marvis-image`：`/v1/images/generations` → Marvis A2A `vedas.image`（提交 → 轮询 → 下载产物），返回 OpenAI images 形状的 `b64_json`；`/images/edits` 返回 400；对话里选 `marvis-image` 本地 404 引导去「图像生成」。
+- 模型表共 18 条（17 对话 + 1 文生图）。
+
+> 起因：对比 zhuweiyou/magpie-marvis 的模型槽位与生图实现后移植；其 1214 首字波动较大，改为个人自用维护，优先推荐 zhuweiyou/magpie-marvis。
+
 ## 0.4.11 — 2026-12-29
 
 **停止维护**
