@@ -234,13 +234,14 @@ test("上游只说「无效模型id」没有业务码时也归入 404（fetch �
 // ④ TABLE 10 条（0.4.0 公共槽位）全部放行；旧数字下标不再映射；main-auto 仍是内部槽位
 // ─────────────────────────────────────────────────────────────
 
-test("TABLE 10 条槽位 / 显示名全部放行且出网；旧数字下标原样透传", async () => {
-  assert.equal(Object.keys(DISPLAY_BY_SLOT).length, 10)
+test("TABLE 18 条槽位 / 显示名全部放行且出网（marvis-image 除外）；旧数字下标原样透传", async () => {
+  assert.equal(Object.keys(DISPLAY_BY_SLOT).length, 18)
   assert.equal(DEFAULT_MODEL, "deepseek-v4.1-flash-official", "默认优先派遣 official")
   assert.equal(DISPLAY_BY_SLOT["main-auto"], "auto", "主槽位显示名为 auto")
 
   const cases = []
   for (const [slot, display] of Object.entries(DISPLAY_BY_SLOT)) {
+    if (slot === "marvis-image") continue // 文生图模型不能当对话模型用（另有专门测试）
     cases.push([slot, slot], [display, slot])
   }
   for (const index of ["0", "1", "7"]) {

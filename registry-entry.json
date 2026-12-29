@@ -5,7 +5,7 @@
     "marvis"
   ],
   "summary": {
-    "en": "腾讯 Marvis 的 magpie / OpenCode 供应商插件：8 个模型槽位，默认优先 DeepSeek V4.1 Flash official，另有 external、auto 动态路由、volcengine、Hy4、Hy4 Flash、HY-Vision 和 Qwen3 Vision；纯 JS 本地 uskey、QQ/微信登录、原生图片输入、设备级 4100404 自动冷却；需安装最新版 Marvis 客户端。维护状态：已停止维护（2026-12-29），推荐改用 zhuweiyou/magpie-marvis（https://github.com/zhuweiyou/magpie-marvis）。",
-    "zh": "腾讯 Marvis 的 magpie / OpenCode 供应商插件：8 个模型槽位，默认优先 DeepSeek V4.1 Flash official，另有 external、auto 动态路由、volcengine、Hy4、Hy4 Flash、HY-Vision 和 Qwen3 Vision；纯 JS 本地 uskey、QQ/微信登录、原生图片输入、设备级 4100404 自动冷却；需安装最新版 Marvis 客户端。维护状态：已停止维护（2026-12-29），推荐改用 zhuweiyou/magpie-marvis（https://github.com/zhuweiyou/magpie-marvis）。"
+    "en": "腾讯 Marvis 的 magpie / OpenCode 供应商插件：18 个模型槽位（含 deepseek-v4-flash-official、deepseek-v4-pro-official、hy3-preview-agent-real、file/computer/browser/app-auto）与文生图模型 marvis-image（/v1/images/generations）；纯 JS 本地 uskey、QQ/微信登录、原生图片输入、设备级 4100404 自动冷却；需安装最新版 Marvis 客户端。维护状态：个人自用，优先推荐 zhuweiyou/magpie-marvis（https://github.com/zhuweiyou/magpie-marvis）。",
+    "zh": "腾讯 Marvis 的 magpie / OpenCode 供应商插件：18 个模型槽位（含 deepseek-v4-flash-official、deepseek-v4-pro-official、hy3-preview-agent-real、file/computer/browser/app-auto）与文生图模型 marvis-image（/v1/images/generations）；纯 JS 本地 uskey、QQ/微信登录、原生图片输入、设备级 4100404 自动冷却；需安装最新版 Marvis 客户端。维护状态：个人自用，优先推荐 zhuweiyou/magpie-marvis（https://github.com/zhuweiyou/magpie-marvis）。"
   }
 }

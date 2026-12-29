@@ -90,18 +90,26 @@ test("denylist 之外的手工槽位保留：TABLE 是展示目录，不是可�
 
 // ── 2. 当前 10 条模型表 / 显示名 / 槽位归一 ─────────────────────────
 
-test("默认表 10 条，显示名与槽位对应正确", () => {
-  assert.equal(defaultKeys.length, 10)
+test("默认表 18 条，显示名与槽位对应正确", () => {
+  assert.equal(defaultKeys.length, 18)
   assert.deepEqual(defaultKeys, [
     "HY-Vision-2.0-instruct",
+    "app-auto",
     "auto",
+    "browser-auto",
+    "computer-auto",
+    "deepseek-v4-flash-official",
     "deepseek-v4-flash-volcengine",
     "deepseek-v4-pro-external",
+    "deepseek-v4-pro-official",
     "deepseek-v4.1-flash-external",
     "deepseek-v4.1-flash-official",
     "deepseek-v4.1-flash-router",
+    "file-auto",
+    "hy3-preview-agent-real",
     "hy4",
     "hy4-flash",
+    "marvis-image",
     "qwen3-vision",
   ])
   assert.equal(defaults["auto"].apiId, "main-auto")

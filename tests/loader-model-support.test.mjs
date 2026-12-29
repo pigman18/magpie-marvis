@@ -226,11 +226,12 @@ test("内部槽位 main-auto 本身仍被接受（兼容旧配置），但显示
   }
 })
 
-test("TABLE 里 10 条槽位 / 显示名全部放行（当前正常的 10 个模型不许被闸掉）", async () => {
-  assert.equal(Object.keys(DISPLAY_BY_SLOT).length, 10)
+test("TABLE 里 18 条槽位 / 显示名全部放行（marvis-image 除外；当前正常的模型不许被闸掉）", async () => {
+  assert.equal(Object.keys(DISPLAY_BY_SLOT).length, 18)
 
   const cases = []
   for (const [slot, display] of Object.entries(DISPLAY_BY_SLOT)) {
+    if (slot === "marvis-image") continue // 文生图模型不能当对话模型用（另有专门测试）
     cases.push([slot, slot], [display, slot])
   }
 

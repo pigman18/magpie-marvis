@@ -34,7 +34,7 @@ test("槽位 → 显示名映射", () => {
   assert.equal(displayModelId("venus-vision-llm"), "qwen3-vision")
   assert.equal(displayModelId("hy4"), "hy4")
   assert.equal(displayModelId("unknown"), "unknown")
-  assert.equal(Object.keys(DISPLAY_BY_SLOT).length, 10)
+  assert.equal(Object.keys(DISPLAY_BY_SLOT).length, 18)
 })
 
 test("loader 确实调用了归一函数（显示名必须归一成槽位）", () => {

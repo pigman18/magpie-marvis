@@ -5,7 +5,7 @@
 //   推理   /v1/chat/completions   （OpenAI 兼容，不需要 UAL 签名）
 //   业务   /v3/*                  （钱包、用户信息；需要 md5 签名）
 //
-// ⚠ 模型表对应 Marvis 1.60.3800.x 客户端公共槽位 + 已实测可请求槽位（10 条，不含 h20）。
+// ⚠ 模型表对应 Marvis 1.60.3800.x 客户端公共槽位 + 已实测可请求槽位（18 条：17 个对话槽位 + 1 个文生图模型 marvis-image）。
 //   `model` 字段填的是**槽位名**，服务端再路由到真实模型
 //   （例：`main-auto` 按难度动态路由到 `deepseek-v4.1-flash-external` 或 `server:290773`）。
 //   响应头 `Marvis-Actual-Model` / `Marvis-Routed-Model` 与响应体 `model` 才是实际模型。
@@ -99,13 +99,27 @@ const TABLE = [
   ["deepseek-v4.1-flash-router", "deepseek-v4.1-flash-router", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
   // 2026-12-27 实测：pro-external 是官方客户端真实槽位；vision 与 tools 已直连实测通过。
   ["deepseek-v4-pro-external", "deepseek-v4-pro-external", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
+  // 0.5.0 新增：移植自 zhuweiyou/magpie-marvis 的模型表（其 README 标注：deepseek-v4-flash-official 实际落点
+  // deepseek-v4.1-flash-1214；该模型思考量较大，首字可能很慢）。
+  ["deepseek-v4-flash-official", "deepseek-v4-flash-official", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
+  ["deepseek-v4-pro-official", "deepseek-v4-pro-official", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
+  ["hy3-preview-agent-real", "hy3-preview-agent-real", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
+  ["file-auto", "file-auto", 200_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
+  ["computer-auto", "computer-auto", 200_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
+  ["browser-auto", "browser-auto", 200_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
+  ["app-auto", "app-auto", 200_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
   ["main-auto", "auto", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
   ["deepseek-v4-flash-volcengine", "deepseek-v4-flash-volcengine", 1_000_000, { reasoning: true, tools: true, efforts: ["low", "high", "max"] }],
   ["hy4", "hy4", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
   ["hy4-flash", "hy4-flash", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
   ["hunyuan-turbos-vision", "HY-Vision-2.0-instruct", 32_000, { vision: true }],
   ["venus-vision-llm", "qwen3-vision", 32_000, { vision: true, tools: true }],
+  // 文生图（/v1/images/generations → A2A vedas.image）；不能当对话模型用（loader 会本地 404）
+  ["marvis-image", "marvis-image", 8192, { imageOutput: true }],
 ]
+
+/** 图像生成模型的槽位名（走 /v1/images/generations，不走对话接口） */
+export const IMAGE_SLOT = "marvis-image"
 
 /**
  * provider 卡片里的开关（magpie 的 `auth.options`，#2038）。
@@ -267,7 +281,7 @@ export function staticModels() {
       attachment: Boolean(cap.vision),
       modalities: {
         input: cap.vision ? ["text", "image"] : ["text"],
-        output: ["text"],
+        output: cap.imageOutput ? ["image"] : ["text"],
       },
       tool_call: Boolean(cap.tools),
       reasoning: Boolean(cap.reasoning),
@@ -311,7 +325,7 @@ export function providerModels() {
           video: false,
           pdf: false,
         },
-        output: { text: true },
+        output: cap.imageOutput ? { text: false, image: true } : { text: true },
       },
       ...(cap.reasoning && cap.efforts ? { variants: variantsOf(cap.efforts) } : {}),
       limit: { context, output: DEFAULT_OUTPUT },
