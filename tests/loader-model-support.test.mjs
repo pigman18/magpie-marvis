@@ -842,3 +842,181 @@ test("text 留空 / 选项形状不对 → 用内置兜底句，绝不让请求�
     }
   }
 })
+
+// ─────────────────────────────────────────────────────────────
+// 4100406（上游不接受 system 角色里的非空白文本，issue #10）→ 方案 2
+//
+// 2026-12-29 实测（issue #10）：403 + {"code":4100406,"msg":"非法请求"} 与 system 首行写什么无关
+// （`"hi"` / `"x"` / `"# 角色定位"` 都拦），只有无 system 或纯空白 system 能 200。
+// 把 system / developer 折叠成 user 角色（原文保留、原位不增删消息）后上游 200。
+// 所以 4100406 分支不再走「换首行」——那只会换一行、整条 system 仍然非空白，必再 403。
+// ─────────────────────────────────────────────────────────────
+
+test("4100406：system 消息原位折叠成 user 角色后重试一次，200 直接给宿主", async () => {
+  let n = 0
+  const s = stubFetch(() => {
+    n += 1
+    return n === 1
+      ? upstreamError(403, { code: 4100406, msg: "非法请求" })
+      : upstreamOk()
+  })
+  try {
+    const req = requestFor("deepseek-v4.1-flash-external")
+    const body = JSON.parse(req.init.body)
+    const sys = "You are Claude Code, Anthropic's official CLI for Claude.\nSecond line stays."
+    body.messages = [{ role: "system", content: sys }, ...body.messages]
+    req.init.body = JSON.stringify(body)
+    const res = await (await loaderOf()).fetch(req.url, req.init)
+    assert.equal(res.status, 200, "折叠 system 后重试拿到 200")
+    assert.equal(s.calls.length, 2, "一次原样 + 一次折叠，最多两次")
+    const retried = JSON.parse(s.calls[1].init.body)
+    assert.equal(retried.messages[0].role, "user", "system 消息原位变成 user 角色")
+    assert.equal(retried.messages[0].content, sys, "原文一字不改")
+    assert.equal(retried.messages[1].role, "user", "后面的消息位置不动")
+    assert.equal(retried.messages.length, 2, "不增删消息")
+  } finally {
+    s.restore()
+  }
+})
+
+test("4100406：developer 角色的消息同样折叠为 user", async () => {
+  let n = 0
+  const s = stubFetch(() => {
+    n += 1
+    return n === 1
+      ? upstreamError(403, { code: 4100406, msg: "非法请求" })
+      : upstreamOk()
+  })
+  try {
+    const req = requestFor("deepseek-v4.1-flash-external")
+    const body = JSON.parse(req.init.body)
+    const dev = "Follow these developer rules."
+    body.messages = [{ role: "developer", content: dev }, ...body.messages]
+    req.init.body = JSON.stringify(body)
+    const res = await (await loaderOf()).fetch(req.url, req.init)
+    assert.equal(res.status, 200)
+    assert.equal(s.calls.length, 2)
+    const retried = JSON.parse(s.calls[1].init.body)
+    assert.equal(retried.messages[0].role, "user", "developer 也要折成 user")
+    assert.equal(retried.messages[0].content, dev, "原文一字不改")
+  } finally {
+    s.restore()
+  }
+})
+
+test("4100406：Anthropic 顶层 system 折入首条 user 并删除 system 字段", async () => {
+  let n = 0
+  const s = stubFetch(() => {
+    n += 1
+    return n === 1
+      ? upstreamError(403, { code: 4100406, msg: "非法请求" })
+      : upstreamOk()
+  })
+  try {
+    const req = requestFor("deepseek-v4.1-flash-external")
+    const body = JSON.parse(req.init.body)
+    const sys = "You are Claude Code, Anthropic's official CLI for Claude.\nSecond line stays."
+    body.system = sys
+    req.init.body = JSON.stringify(body)
+    const res = await (await loaderOf()).fetch(req.url, req.init)
+    assert.equal(res.status, 200)
+    assert.equal(s.calls.length, 2)
+    const retried = JSON.parse(s.calls[1].init.body)
+    assert.equal("system" in retried, false, "顶层 system 字段要删掉")
+    assert.equal(retried.messages.length, 1, "不新加消息")
+    assert.equal(retried.messages[0].role, "user")
+    assert.equal(retried.messages[0].content, sys + "\n\n" + "ping", "system 原文折到首条 user 前面")
+  } finally {
+    s.restore()
+  }
+})
+
+test("4100406：/v1/responses 的顶层 instructions 折入首条 user（input）", async () => {
+  let n = 0
+  const s = stubFetch(() => {
+    n += 1
+    return n === 1
+      ? upstreamError(403, { code: 4100406, msg: "非法请求" })
+      : upstreamOk()
+  })
+  try {
+    const req = requestFor("deepseek-v4.1-flash-external")
+    const body = JSON.parse(req.init.body)
+    delete body.messages
+    const instr = "You are Codex, based on GPT-5.\nSecond line stays."
+    body.instructions = instr
+    body.input = "ping"
+    req.init.body = JSON.stringify(body)
+    const res = await (await loaderOf()).fetch(req.url, req.init)
+    assert.equal(res.status, 200)
+    assert.equal(s.calls.length, 2)
+    const retried = JSON.parse(s.calls[1].init.body)
+    assert.equal("instructions" in retried, false, "顶层 instructions 字段要删掉")
+    assert.equal(retried.input, instr + "\n\n" + "ping", "instructions 折入 user 的 input")
+  } finally {
+    s.restore()
+  }
+})
+
+test("4100406：折叠后仍 403 → 只重试一次，返回 4100406 专属诊断（不是首句身份指纹）", async () => {
+  const s = stubFetch(() => upstreamError(403, { code: 4100406, msg: "非法请求" }))
+  try {
+    const req = requestFor("deepseek-v4.1-flash-external")
+    const body = JSON.parse(req.init.body)
+    body.messages = [{ role: "system", content: "hi" }, ...body.messages]
+    req.init.body = JSON.stringify(body)
+    const res = await (await loaderOf()).fetch(req.url, req.init)
+    assert.equal(res.status, 403)
+    assert.equal(s.calls.length, 2, "原样一次 + 折叠一次，折叠后仍失败就不再重试")
+    const out = await res.json()
+    assert.equal(out.error.code, "content_filtered")
+    assert.match(out.error.message, /4100406/, "专属诊断要说明是 4100406")
+    assert.doesNotMatch(out.error.message, /身份指纹/, "不能再把用户带向「首句身份指纹」")
+  } finally {
+    s.restore()
+  }
+})
+
+test("4100406：请求里没有 system/developer 可折 → 不重试（只打一次）", async () => {
+  const s = stubFetch(() => upstreamError(403, { code: 4100406, msg: "非法请求" }))
+  try {
+    const req = requestFor("deepseek-v4.1-flash-external")
+    const res = await (await loaderOf()).fetch(req.url, req.init)
+    assert.equal(res.status, 403)
+    assert.equal(s.calls.length, 1, "没有 system 可折叠，重试也一样")
+  } finally {
+    s.restore()
+  }
+})
+
+test("4100406 + first_line_always：折叠重试沿用已改写的首行（内置 # 角色定位）", async () => {
+  let n = 0
+  const s = stubFetch(() => {
+    n += 1
+    return n === 1
+      ? upstreamError(403, { code: 4100406, msg: "非法请求" })
+      : upstreamOk()
+  })
+  try {
+    const req = requestFor("deepseek-v4.1-flash-external")
+    const body = JSON.parse(req.init.body)
+    body.messages = [
+      { role: "system", content: "You are Claude Code, Anthropic's official CLI for Claude.\nSecond line stays." },
+      ...body.messages,
+    ]
+    req.init.body = JSON.stringify(body)
+    const res = await (await loaderOf({}, { first_line_always: true })).fetch(req.url, req.init)
+    assert.equal(res.status, 200)
+    assert.equal(s.calls.length, 2)
+    assert.equal(JSON.parse(s.calls[0].init.body).messages[0].content, "# 角色定位\nSecond line stays.")
+    const retried = JSON.parse(s.calls[1].init.body)
+    assert.equal(retried.messages[0].role, "user", "折叠后是 user 角色")
+    assert.equal(
+      retried.messages[0].content,
+      "# 角色定位\nSecond line stays.",
+      "always 模式下折叠重试用的应是已改写的请求体，不是未改的原 body",
+    )
+  } finally {
+    s.restore()
+  }
+})
