@@ -134,35 +134,30 @@ export const IMAGE_SLOT = "marvis-image"
  * （模型列表）上**（0.2.47 / 0.2.48 实测，两张截图）。插件的渲染自己改不了，能改的只有
  * 「让每条只占一行」—— 所以说明写进 `label`（≤60 字符），`description` 一律留空。
  */
-/**
- * 旧版本的首行文本选项键（兼容导出）；0.4.9 起首行文本由插件内置维护，不再读取该选项。
- */
-export const FIRST_LINE_OPTION_KEY = "提示词首行替换"
-
-/** 面板里填写的设备凭证（qimei36）；留空/缺失时自动从客户端读取 */
-export const DEVICE_CREDENTIAL_OPTION_KEY = "机器凭证"
+/** 被上游拒绝（4100404）时自动申请新机器凭证的开关（插件选项，默认开） */
+export const REGEN_QIMEI_OPTION_KEY = "regen_qimei_on_risk"
 
 export const PLUGIN_OPTIONS = Object.freeze([
   Object.freeze({
-    key: "first_line_fallback",
-    label: "Rewrite the first line when the upstream refuses it (403)",
+    key: "official_system_always",
+    label: "Always inject the official system template (403 fallback)",
+    labels: { zh: "总是注入官方 system（仅 403 后为关）" },
+    default: false,
+    placement: "top",
+    confirm: "Every request that has a system prompt will start with the official Marvis template instead of waiting for a 403.",
+    confirms: {
+      zh: "之后每个带 system 的请求都会先注入官方模板，不再等 403；没有 system 的请求不变。",
+    },
+  }),
+  Object.freeze({
+    key: REGEN_QIMEI_OPTION_KEY,
+    label: "Request a new machine credential on 4100404",
     labels: {
-      zh: "被上游拒绝时改写首行（403 时兜底重发）",
-      "zh-TW": "被上游拒絕時改寫首行（403 時兜底重發）",
+      zh: "被上游拒绝时申请新的机器凭证",
+      "zh-TW": "被上游拒絕時申請新的機器憑證",
     },
     default: true,
     placement: "top",
-  }),
-  Object.freeze({
-    key: "first_line_always",
-    label: "Rewrite the first line of every request",
-    labels: { zh: "每个请求都改写首行（使用内置文本）" },
-    default: false,
-    placement: "top",
-    confirm: "Every request will have its system prompt's first line replaced, including the ones that would work as they are.",
-    confirms: {
-      zh: "之后每个请求的 system 首行都会被换掉，包括本来能正常通过的那些。",
-    },
   }),
 ])
 

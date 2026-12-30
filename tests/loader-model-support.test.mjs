@@ -21,6 +21,7 @@ import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { OFFICIAL_SYSTEM_PREFIX, OFFICIAL_SYSTEM_MARKER } from "../src/marvis/official-system.mjs"
 
 // 离线出票：不读本机 Marvis 客户端、不触网，也不启用 opt-in 的 model_route
 process.env.MARVIS_USKEY_MODE = "offline"
@@ -76,7 +77,7 @@ function stubFetch(handler) {
  *
  * @param {object} [options]  插件选项（设置页那份 JSON，例如 { firstLine: { text: "…" } }）
  * @param {object} [switches] provider 卡片上的开关（auth.options 的 key → 布尔）；
- *                            没给 = 插件默认（first_line_fallback 开、first_line_always 关）
+ *                            没给 = 插件默认（official_system_always 关、regen_qimei_on_risk 开）
  */
 async function loaderOf(options, switches) {
   const input = {
@@ -576,32 +577,31 @@ test("身份句不在 system 首行（第 2 行 / user 角色）→ 一个字节
 })
 
 // ─────────────────────────────────────────────────────────────
-// 首行兜底（插件选项 firstLine）
+// 官方 system 模板前置（对齐 zhuweiyou/magpie-marvis）
 //
-// 白名单只覆盖「已知客户端的默认首句」；用户改过的首句、新客户端、没见过的写法都救不了，
-// 而这些请求同样会被 403 拦死。兜底句不含任何 agent 产品名（实测 200），默认**只在被拦后**用：
-//   mode=off     只走白名单
-//   mode=blocked 403 非法请求 → 换兜底首行重试一次（默认）
-//   mode=always  每个请求都把首行换成 text
+// 上游 403 内容过滤（非法请求 / permission_error）时，把官方 Marvis system 模板前缀
+// （OFFICIAL_SYSTEM_PREFIX，以 `# 角色定位` 开头）前置到 system 最前面重试一次；
+// 原 system 原文保留在后面。开关 official_system_always（默认关）打开时每个带 system 的
+// 请求都直接前置，不等 403。
 // ─────────────────────────────────────────────────────────────
 
-test("默认 blocked：403 后换兜底首行重试一次，第二次仍 403 才报 content_filtered", async () => {
+test("默认（official_system_always 关）：403 后前置官方模板重试一次，第二次仍 403 才报 content_filtered", async () => {
   const s = stubFetch(() => upstreamError(403, { code: 403, msg: "非法请求", type: "permission_error" }))
   try {
     const req = requestFor("deepseek-v4.1-flash-external")
     const body = JSON.parse(req.init.body)
     body.messages = [
-      { role: "system", content: "You are Claude Code, Anthropic's official CLI for Claude.\nExtra line stays." },
+      { role: "system", content: "You are Claude Code, Anthropic's CLI for Claude.\nExtra line stays." },
       ...body.messages,
     ]
     req.init.body = JSON.stringify(body)
     const res = await (await loaderOf()).fetch(req.url, req.init)
-    assert.equal(s.calls.length, 2, "被拦之后要重试一次（一次原样、一次兜底）")
+    assert.equal(s.calls.length, 2, "被拦之后要重试一次（一次原样、一次前置官方模板）")
     const retried = JSON.parse(s.calls[1].init.body)
     assert.equal(
       retried.messages[0].content,
-      "# 角色定位\nExtra line stays.",
-      "兜底句不含任何 agent 产品名；第二行原样保留",
+      OFFICIAL_SYSTEM_PREFIX + "\n\n" + "You are Claude Code, Anthropic's CLI for Claude.\nExtra line stays.",
+      "官方模板前置，原 system 原文保留",
     )
     assert.equal(res.status, 403)
     assert.equal((await res.json()).error.code, "content_filtered", "两次都被拦时才给诊断")
@@ -610,7 +610,7 @@ test("默认 blocked：403 后换兜底首行重试一次，第二次仍 403 才
   }
 })
 
-test("默认 blocked：重试成功时直接把 200 交给宿主（用户看不到 403）", async () => {
+test("默认：403 后前置官方模板重试成功 → 200 交给宿主（用户看不到 403）", async () => {
   let n = 0
   const s = stubFetch(() => {
     n += 1
@@ -627,20 +627,19 @@ test("默认 blocked：重试成功时直接把 200 交给宿主（用户看不�
     assert.equal(res.status, 200)
     assert.equal(s.calls.length, 2)
     const retried = JSON.parse(s.calls[1].init.body)
-    assert.equal(retried.messages[0].content, "# 角色定位", "自定义首句救不了时，换兜底句")
+    assert.ok(retried.messages[0].content.startsWith(OFFICIAL_SYSTEM_MARKER), "重试体以官方模板开头")
+    assert.ok(retried.messages[0].content.endsWith("You are Claude, my buddy."), "原 system 原文保留在后面")
   } finally {
     s.restore()
   }
 })
 
-test("200 时任何身份句都不改写（插件不再猜等价句）", async () => {
-  // 2026-11-17 起：白名单自动改写整套删掉 —— 上游把「能过的改写句」也陆续拉黑，
-  // 猜下去只是军备竞赛。首行由用户自己写（选项「提示词首行替换」）。
+test("200 时任何身份句都不改写", async () => {
   const s = stubFetch(() => upstreamOk())
   try {
     const req = requestFor("deepseek-v4.1-flash-external")
     const body = JSON.parse(req.init.body)
-    const sys = "You are an AI agent powered by DeepSeek Harness."
+    const sys = "You are an AI agent, powered by DeepSeek Harness."
     body.messages = [{ role: "system", content: sys }, ...body.messages]
     req.init.body = JSON.stringify(body)
     await (await loaderOf()).fetch(req.url, req.init)
@@ -650,72 +649,63 @@ test("200 时任何身份句都不改写（插件不再猜等价句）", async (
   }
 })
 
-test("403 时首行已经是用户那句 → 不重试（只打一次）", async () => {
+test("403 时 system 已经是官方模板开头 → 不重试（只打一次）", async () => {
   const s = stubFetch(() => upstreamError(403, { code: 403, msg: "非法请求", type: "permission_error" }))
   try {
     const req = requestFor("deepseek-v4.1-flash-external")
     const body = JSON.parse(req.init.body)
-    body.messages = [{ role: "system", content: "# 角色定位" }, ...body.messages]
+    body.messages = [{ role: "system", content: "# 角色定位\n已有内容" }, ...body.messages]
     req.init.body = JSON.stringify(body)
     const res = await (await loaderOf()).fetch(req.url, req.init)
     assert.equal(res.status, 403)
-    assert.equal(s.calls.length, 1, "首行已经是那句了，重试也一样被拦，不再白打一次")
+    assert.equal(s.calls.length, 1, "已经是官方开头，不重复注入、不再白打一次")
   } finally {
     s.restore()
   }
 })
 
-test("两个开关都关 → 403 不重试、不改写（一个字节都不改）", async () => {
-  const s = stubFetch(() => upstreamError(403, { code: 403, msg: "非法请求", type: "permission_error" }))
-  try {
-    const req = requestFor("deepseek-v4.1-flash-external")
-    const res = await (await loaderOf({}, { first_line_fallback: false })).fetch(req.url, req.init)
-    assert.equal(s.calls.length, 1)
-    assert.equal(res.status, 403)
-  } finally {
-    s.restore()
-  }
-})
-
-test("first_line_always 开着：每个请求的首行都被换成插件内置首行", async () => {
+test("official_system_always 开着：每个带 system 的请求都前置官方模板（不等 403）", async () => {
   const s = stubFetch(() => upstreamOk())
   try {
     const req = requestFor("deepseek-v4.1-flash-external")
     const body = JSON.parse(req.init.body)
     body.messages = [
-      { role: "system", content: "You are Claude Code, Anthropic's official CLI for Claude.\nSecond line stays." },
+      { role: "system", content: "You are Claude Code, Anthropic's CLI for Claude.\nSecond line stays." },
       ...body.messages,
     ]
     req.init.body = JSON.stringify(body)
-    const custom = "You are an assistant that answers in Chinese."
-    await (await loaderOf({ firstLine: { text: custom } }, { first_line_always: true })).fetch(req.url, req.init)
+    await (await loaderOf({}, { official_system_always: true })).fetch(req.url, req.init)
     assert.equal(s.calls.length, 1, "always 模式直接改，不需要先撞一次 403")
     const sent = JSON.parse(s.calls[0].init.body)
-    assert.equal(sent.messages[0].content, "# 角色定位\nSecond line stays.")
+    assert.equal(
+      sent.messages[0].content,
+      OFFICIAL_SYSTEM_PREFIX + "\n\n" + "You are Claude Code, Anthropic's CLI for Claude.\nSecond line stays.",
+    )
   } finally {
     s.restore()
   }
 })
 
-test("first_line_always 也覆盖 Anthropic 的顶层 system（字符串）", async () => {
-  // issue #62：/v1/messages 的 system 不在 messages[] 里，只看 messages 就等于空操作
+test("official_system_always 也覆盖 Anthropic 的顶层 system（字符串）", async () => {
   const NL = String.fromCharCode(10)
   const s = stubFetch(() => upstreamOk())
   try {
     const req = requestFor("deepseek-v4.1-flash-external")
     const body = JSON.parse(req.init.body)
-    body.system = "You are Claude Code, Anthropic's official CLI for Claude." + NL + "Second line stays."
+    body.system = "You are Claude Code, Anthropic's CLI for Claude." + NL + "Second line stays."
     req.init.body = JSON.stringify(body)
-    const custom = "You are an assistant that answers in Chinese."
-    await (await loaderOf({ "提示词首行替换": custom }, { first_line_always: true })).fetch(req.url, req.init)
+    await (await loaderOf({}, { official_system_always: true })).fetch(req.url, req.init)
     const sent = JSON.parse(s.calls[0].init.body)
-    assert.equal(sent.system, "# 角色定位" + NL + "Second line stays.", "顶层 system 的首行要换掉，第二行原样")
+    assert.equal(
+      sent.system,
+      OFFICIAL_SYSTEM_PREFIX + "\n\n" + "You are Claude Code, Anthropic's CLI for Claude." + NL + "Second line stays.",
+    )
   } finally {
     s.restore()
   }
 })
 
-test("顶层 system 是数据块时，只换第一个 text 块，其余块原样", async () => {
+test("顶层 system 是数据块时，只给第一个 text 块前置官方模板，其余块原样", async () => {
   const NL = String.fromCharCode(10)
   const s = stubFetch(() => upstreamOk())
   try {
@@ -726,10 +716,9 @@ test("顶层 system 是数据块时，只换第一个 text 块，其余块原样
       { type: "text", text: "A second block stays put." },
     ]
     req.init.body = JSON.stringify(body)
-    const custom = "You are an assistant that answers in Chinese."
-    await (await loaderOf({ "提示词首行替换": custom }, { first_line_always: true })).fetch(req.url, req.init)
+    await (await loaderOf({}, { official_system_always: true })).fetch(req.url, req.init)
     const sent = JSON.parse(s.calls[0].init.body)
-    assert.equal(sent.system[0].text, "# 角色定位" + NL + "Second line stays.")
+    assert.equal(sent.system[0].text, OFFICIAL_SYSTEM_PREFIX + "\n\n" + "You are Claude Code." + NL + "Second line stays.")
     assert.deepEqual(sent.system[0].cache_control, { type: "ephemeral" }, "块上的其它字段不许丢")
     assert.equal(sent.system[1].text, "A second block stays put.")
   } finally {
@@ -737,7 +726,7 @@ test("顶层 system 是数据块时，只换第一个 text 块，其余块原样
   }
 })
 
-test("first_line_always 也覆盖 /v1/responses 的顶层 instructions", async () => {
+test("official_system_always 也覆盖 /v1/responses 的顶层 instructions", async () => {
   const NL = String.fromCharCode(10)
   const s = stubFetch(() => upstreamOk())
   try {
@@ -747,16 +736,15 @@ test("first_line_always 也覆盖 /v1/responses 的顶层 instructions", async (
     body.instructions = "You are Codex, based on GPT-5." + NL + "Second line stays."
     body.input = "ping"
     req.init.body = JSON.stringify(body)
-    const custom = "You are an assistant that answers in Chinese."
-    await (await loaderOf({ "提示词首行替换": custom }, { first_line_always: true })).fetch(req.url, req.init)
+    await (await loaderOf({}, { official_system_always: true })).fetch(req.url, req.init)
     const sent = JSON.parse(s.calls[0].init.body)
-    assert.equal(sent.instructions, "# 角色定位" + NL + "Second line stays.")
+    assert.equal(sent.instructions, OFFICIAL_SYSTEM_PREFIX + "\n\n" + "You are Codex, based on GPT-5." + NL + "Second line stays.")
   } finally {
     s.restore()
   }
 })
 
-test("403 兜底也认顶层 system：换掉首行重试一次", async () => {
+test("403 兜底也认顶层 system：前置官方模板重试一次", async () => {
   let n = 0
   const s = stubFetch(() => {
     n += 1
@@ -772,56 +760,38 @@ test("403 兜底也认顶层 system：换掉首行重试一次", async () => {
     const res = await (await loaderOf()).fetch(req.url, req.init)
     assert.equal(res.status, 200, "第二次成功就把 200 交给宿主")
     assert.equal(s.calls.length, 2)
-    assert.equal(JSON.parse(s.calls[1].init.body).system, "# 角色定位\nSecond line stays.")
+    assert.equal(
+      JSON.parse(s.calls[1].init.body).system,
+      OFFICIAL_SYSTEM_PREFIX + "\n\n" + "You are Claude Code.\nSecond line stays.",
+    )
   } finally {
     s.restore()
   }
 })
 
-test("旧文本选项「提示词首行替换」不再生效，仍使用内置首行", async () => {
-  const NL = String.fromCharCode(10)
+test("旧文本选项「提示词首行替换」/ { text } / firstLine.text 不再生效（不读文本选项，不影响官方模板前置）", async () => {
   const s = stubFetch(() => upstreamOk())
   try {
     const req = requestFor("deepseek-v4.1-flash-external")
     const body = JSON.parse(req.init.body)
-    const sys = "You are Claude Code, Anthropic's official CLI for Claude." + NL + "Second line stays."
+    const sys = "You are Claude Code, Anthropic's CLI for Claude.\nSecond line stays."
     body.messages = [{ role: "system", content: sys }, ...body.messages]
     req.init.body = JSON.stringify(body)
-    const custom = "You are an assistant that answers in Chinese."
-    await (await loaderOf({ "提示词首行替换": custom }, { first_line_always: true })).fetch(req.url, req.init)
-    const sent = JSON.parse(s.calls[0].init.body)
-    assert.equal(sent.messages[0].content, "# 角色定位" + NL + "Second line stays.")
+    for (const opts of [{ "提示词首行替换": "自定义" }, { text: "自定义" }, { firstLine: { text: "自定义" } }]) {
+      await (await loaderOf(opts, { official_system_always: true })).fetch(req.url, req.init)
+    }
+    assert.equal(s.calls.length, 3)
+    for (const call of s.calls) {
+      const sent = JSON.parse(call.init.body)
+      assert.equal(sent.messages[0].content, OFFICIAL_SYSTEM_PREFIX + "\n\n" + sys)
+    }
   } finally {
     s.restore()
   }
 })
 
-test("旧文本选项 { text } 不再生效，仍使用内置首行", async () => {
-  const NL = String.fromCharCode(10)
-  const s = stubFetch(() => upstreamOk())
-  try {
-    const req = requestFor("deepseek-v4.1-flash-external")
-    const body = JSON.parse(req.init.body)
-    const sys = "You are Claude Code, Anthropic's official CLI for Claude." + NL + "Second line stays."
-    body.messages = [{ role: "system", content: sys }, ...body.messages]
-    req.init.body = JSON.stringify(body)
-    const custom = "You are an assistant that answers in Chinese."
-    await (await loaderOf({ text: custom }, { first_line_always: true })).fetch(req.url, req.init)
-    const sent = JSON.parse(s.calls[0].init.body)
-    assert.equal(sent.messages[0].content, "# 角色定位" + NL + "Second line stays.")
-  } finally {
-    s.restore()
-  }
-})
-
-test("text 留空 / 选项形状不对 → 用内置兜底句，绝不让请求失败", async () => {
-  const cases = [
-    {},
-    { firstLine: {} },
-    { firstLine: { text: "   " } },
-    { firstLine: { text: 42 } },
-    { firstLine: "oops" },
-  ]
+test("选项形状不对 → 不影响官方模板前置，绝不让请求失败", async () => {
+  const cases = [{}, { firstLine: {} }, { firstLine: { text: "   " } }, { firstLine: { text: 42 } }, { firstLine: "oops" }]
   for (const options of cases) {
     let n = 0
     const s = stubFetch(() => {
@@ -837,7 +807,10 @@ test("text 留空 / 选项形状不对 → 用内置兜底句，绝不让请求�
       req.init.body = JSON.stringify(body)
       const res = await (await loaderOf(options)).fetch(req.url, req.init)
       assert.equal(res.status, 200, `配置写错也要能跑：${JSON.stringify(options)}`)
-      assert.equal(JSON.parse(s.calls[1].init.body).messages[0].content, "# 角色定位")
+      assert.equal(
+        JSON.parse(s.calls[1].init.body).messages[0].content,
+        OFFICIAL_SYSTEM_PREFIX + "\n\n" + "You are Claude, my buddy.",
+      )
     } finally {
       s.restore()
     }
@@ -990,7 +963,7 @@ test("4100406：请求里没有 system/developer 可折 → 不重试（只打�
   }
 })
 
-test("4100406 + first_line_always：折叠重试沿用已改写的首行（内置 # 角色定位）", async () => {
+test("4100406 + official_system_always：折叠重试沿用已前置官方模板的 system", async () => {
   let n = 0
   const s = stubFetch(() => {
     n += 1
@@ -1002,20 +975,22 @@ test("4100406 + first_line_always：折叠重试沿用已改写的首行（内�
     const req = requestFor("deepseek-v4.1-flash-external")
     const body = JSON.parse(req.init.body)
     body.messages = [
-      { role: "system", content: "You are Claude Code, Anthropic's official CLI for Claude.\nSecond line stays." },
+      { role: "system", content: "You are Claude Code, Anthropic's CLI for Claude.\nSecond line stays." },
       ...body.messages,
     ]
     req.init.body = JSON.stringify(body)
-    const res = await (await loaderOf({}, { first_line_always: true })).fetch(req.url, req.init)
+    const res = await (await loaderOf({}, { official_system_always: true })).fetch(req.url, req.init)
     assert.equal(res.status, 200)
     assert.equal(s.calls.length, 2)
-    assert.equal(JSON.parse(s.calls[0].init.body).messages[0].content, "# 角色定位\nSecond line stays.")
+    const prefixed =
+      OFFICIAL_SYSTEM_PREFIX + "\n\n" + "You are Claude Code, Anthropic's CLI for Claude.\nSecond line stays."
+    assert.equal(JSON.parse(s.calls[0].init.body).messages[0].content, prefixed)
     const retried = JSON.parse(s.calls[1].init.body)
     assert.equal(retried.messages[0].role, "user", "折叠后是 user 角色")
     assert.equal(
       retried.messages[0].content,
-      "# 角色定位\nSecond line stays.",
-      "always 模式下折叠重试用的应是已改写的请求体，不是未改的原 body",
+      prefixed,
+      "always 模式下折叠重试用的应是已前置模板的请求体，不是未改的原 body",
     )
   } finally {
     s.restore()

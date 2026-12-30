@@ -10,13 +10,14 @@
 //   · clientPlatformVersion（应用）：1.60.3800.92 —— MARVIS_PLATFORM_VERSION → 安装目录 → 默认
 //   · osVersion：Windows-10-<当前系统 release> —— MARVIS_OS_VERSION → 系统 release → 默认
 
-import { randomBytes } from "node:crypto"
+import { createHash, randomBytes } from "node:crypto"
 import { execFileSync } from "node:child_process"
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
-import { release as osRelease } from "node:os"
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs"
+import { homedir, release as osRelease } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { mintOfficialUskey, officialAppVersion, OFFICIAL_USKEY_LENGTH } from "./official-uskey.mjs"
+import { generateFullFakeQimei, PRESET_NAMES } from "./qimei-fullfake.mjs"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 
@@ -229,6 +230,31 @@ function allowRandomUskey() {
 
 const LOCAL_QIMEI_RX = /^[0-9a-f]{36}$/i
 
+/** 从 busInfo 里取 openid（形如 marvisAgentTag=...&originOpenID=...） */
+function openidOfBusInfo(busInfo) {
+  const m = /(?:^|&)originOpenID=([^&\s]+)/.exec(String(busInfo || ""))
+  return m ? m[1] : ""
+}
+
+/**
+ * uskey 里的 dev18：同一账号 + 同一 qimei36 固定派生，不每次随机。
+ * 每次请求换 dev18 会被上游当成"另一个设备"，同一台设备连续请求很快吃 4100404
+ * （对齐 zhuweiyou/magpie-marvis 的 deriveDev18 实现）。
+ *
+ * @param {string} openid
+ * @param {string} qimei36
+ * @returns {Buffer} 18 字节
+ */
+export function deriveDev18(openid, qimei36) {
+  const qb = Buffer.from(String(qimei36), "hex")
+  if (qb.length !== 18) throw new Error("qimei36 必须是 36 个 hex 字符")
+  const key = String(openid ?? "").trim().toUpperCase()
+  return createHash("sha256")
+    .update(Buffer.concat([Buffer.from("marvis-dev18-v1\0"), Buffer.from(key), Buffer.from("\0"), qb]))
+    .digest()
+    .subarray(0, 18)
+}
+
 /**
  * 按请求上下文出票（纯 JS 524）。
  *
@@ -243,7 +269,15 @@ export async function getUskeyTicket(busInfo, appVersion, account = {}, qimeiOve
   const forced = LOCAL_QIMEI_RX.test(String(qimeiOverride || "").trim())
     ? String(qimeiOverride).trim().toLowerCase()
     : ""
-  const qimei = forced || qimei36Of()
+  let qimei = forced || qimei36Of()
+  // 没有任何来源（且没设 MARVIS_QIMEI36）→ 自动生成一枚整份伪造真机画像的 qimei36 并缓存
+  if (!LOCAL_QIMEI_RX.test(qimei) && !String(process.env.MARVIS_QIMEI36 ?? "").trim()) {
+    try {
+      qimei = await generateQimeiForUskey()
+    } catch (err) {
+      warn(`自动申请机器凭证失败：${err?.message ?? err}`)
+    }
+  }
   if (!LOCAL_QIMEI_RX.test(qimei)) {
     const detail = !qimei
       ? "缺少 qimei36"
@@ -256,10 +290,22 @@ export async function getUskeyTicket(busInfo, appVersion, account = {}, qimeiOve
     }
     throw new Error(
       `Marvis 设备指纹出票失败（纯 JS 524）：${detail}。` +
-        `请设置 MARVIS_QIMEI36（36 位 hex）或把 qimei36 放到 native/qimei36.txt。`,
+        `请设置 MARVIS_QIMEI36（36 位 hex），或让插件自动申请（需要能连上 snowflake.qq.com）。`,
     )
   }
-  return { uskey: mintOfficialUskey(qimei, busInfo), qimei36: qimei, backend: "offline" }
+  const openid = String(account?.login_openid || openidOfBusInfo(busInfo) || "").trim()
+  return { uskey: mintOfficialUskey(qimei, busInfo, { dev18: deriveDev18(openid, qimei) }), qimei36: qimei, backend: "offline" }
+}
+
+/** 生成一枚新 qimei36（整份伪造真机画像，随机预设）并写入生成缓存 */
+export async function generateQimeiForUskey(preset) {
+  const cfg = JSON.parse(readFileSync(join(HERE, "qimei-default.json"), "utf8"))
+  const name = preset && PRESET_NAMES.includes(preset) ? preset : PRESET_NAMES[Math.floor(Math.random() * PRESET_NAMES.length)]
+  const r = await generateFullFakeQimei(cfg, { preset: name })
+  const v = String(r?.qimei36 ?? "").trim().toLowerCase()
+  if (!/^[0-9a-f]{36}$/.test(v)) throw new Error(`返回的 qimei36 不合法: ${JSON.stringify(r?.qimei36)}`)
+  saveGeneratedQimei(v, { preset: name, mac: r.mac })
+  return v
 }
 
 /** 只要 uskey 字符串的兼容入口。 */
@@ -307,7 +353,34 @@ function scanForQimei(dir, depth) {
 }
 
 /**
- * 设备 qimei36：MARVIS_QIMEI36 → native/qimei36.txt → 客户端数据
+ * 插件自己生成的 qimei36 缓存文件（「生成机器凭证」卡片按钮写入）。
+ * 读取顺序：MARVIS_QIMEI36 → native/qimei36.txt → 本缓存 → 客户端数据。
+ * `MAGPIE_MARVIS_QIMEI_FILE` 可覆盖路径（测试用）。
+ */
+export function generatedQimeiFile() {
+  const custom = String(process.env.MAGPIE_MARVIS_QIMEI_FILE ?? "").trim()
+  return custom || join(homedir(), ".cache", "magpie", "marvis-qimei36.json")
+}
+
+/** 保存生成好的 qimei36 到缓存（并清空内存缓存，下一个请求生效） */
+export function saveGeneratedQimei(qimei36, meta = {}) {
+  const v = String(qimei36 || "").trim().toLowerCase()
+  if (!/^[0-9a-f]{36}$/.test(v)) throw new Error("qimei36 必须是 36 位 hex")
+  const file = generatedQimeiFile()
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, JSON.stringify({ qimei36: v, ...meta, savedAt: Date.now() }, null, 2) + "\n", "utf8")
+  qimeiCache = ""
+  return v
+}
+
+/** 清掉 qimei36 的内存缓存（下一次 qimei36Of 重新读文件） */
+export function clearQimeiCache() {
+  qimeiCache = ""
+}
+
+/**
+ * 设备 qimei36：MARVIS_QIMEI36 → 生成缓存（按钮/自动 regen 写入）→ native/qimei36.txt → 客户端数据
+ * 生成缓存优先于本地客户端：regen 换过的新 qimei 不能被客户端旧值盖回去。
  * 不调用本地 DLL / Beacon SDK（本地算法仅单元测试使用）。
  */
 export function qimei36Of() {
@@ -318,6 +391,17 @@ export function qimei36Of() {
     return ""
   }
   if (qimeiCache) return qimeiCache
+
+  try {
+    const j = JSON.parse(readFileSync(generatedQimeiFile(), "utf8"))
+    const v = String(j?.qimei36 ?? "").trim().toLowerCase()
+    if (/^[0-9a-f]{36}$/.test(v)) {
+      qimeiCache = v
+      return qimeiCache
+    }
+  } catch {
+    /* 没有缓存文件就继续 */
+  }
 
   for (const name of ["qimei36.txt", "qimei.txt"]) {
     try {

@@ -1,12 +1,7 @@
-// tests/panel-manifest.test.mjs —— 设备凭证面板的打包面与桥接锁
+// tests/panel-manifest.test.mjs —— 设备凭证面板已移除
 //
-// 面板（magpie.panels，slot: provider）的三种失败都是**静默的**：
-//   · `file` 不在包的 files 白名单里 → npm 装出来没有这个文件，编辑器里一块空白，没有任何报错；
-//   · `slot` 写错 → 永远不出现；
-//   · 忘了 `<script src="_magpie/bridge.js">` → 面板读不到 options，一片死白。
-// 契约出处：magpie 源码 docs/subsystems/plugin-runtime.md 的 P5，
-//   panels: [{slot, file, title}]，slot ∈ {agents, usage, settings, provider}，
-//   file 必须是插件目录里的 .html；面板通过 bridge 的 magpie.options.get()/.set() 读写本插件选项。
+// 原先的「Marvis 设置」面板（panel/first-line.html）只提供「设备凭证（qimei36）」输入框，
+// 已隐藏/移除；qimei36 改由 生成缓存 / 本地客户端 / 自动生成 提供。
 
 import test from "node:test"
 import assert from "node:assert/strict"
@@ -16,68 +11,8 @@ import { dirname, join } from "node:path"
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..")
 const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"))
-const panels = pkg.magpie?.panels ?? []
-const SLOTS = new Set(["agents", "usage", "settings", "provider"])
 
-/** 读面板的 HTML 与它自己的 JS */
-function panelFiles(panel) {
-  const html = readFileSync(join(ROOT, panel.file), "utf8")
-  const srcs = [...html.matchAll(/<script[^>]+src="([^"]+)"/g)].map((m) => m[1])
-  const own = srcs.find((s) => !s.includes("_magpie/") && !s.endsWith("local-qimei.js"))
-  assert.ok(own, `${panel.file} 要有自己的脚本`)
-  const js = readFileSync(join(dirname(join(ROOT, panel.file)), own), "utf8")
-  return { html, srcs, js }
-}
-
-test("magpie.panels 形状合法：slot 在允许集合里、file 存在", () => {
-  assert.ok(Array.isArray(panels) && panels.length > 0, "面板清单不能空")
-  assert.ok(panels.length <= 8, "magpie 一个插件最多 8 个面板")
-  for (const p of panels) {
-    assert.ok(SLOTS.has(p.slot), `slot 必须是 ${[...SLOTS].join(" / ")}，收到 ${p.slot}`)
-    assert.ok(typeof p.title === "string" && p.title.trim(), "要有 title")
-    assert.ok(p.file.endsWith(".html"), "file 必须是 .html")
-    assert.ok(existsSync(join(ROOT, p.file)), `面板文件不存在：${p.file}`)
-  }
-})
-
-test("面板要出现在供应商卡片里（slot: provider）", () => {
-  assert.ok(panels.some((p) => p.slot === "provider"), "文本框要挂在 provider 编辑器上")
-})
-
-test("面板文件必须在 npm 的 files 白名单里（否则用户那边是空白）", () => {
-  const files = pkg.files ?? []
-  for (const p of panels) {
-    const top = p.file.split("/")[0]
-    assert.ok(files.includes(top) || files.includes(p.file), `files 里没有 ${top}，npm 打包会漏掉面板`)
-  }
-})
-
-test("走 bridge 读改写：options.get / set 都在，且写回保留别的键", () => {
-  for (const panel of panels) {
-    const { srcs, js } = panelFiles(panel)
-    assert.ok(srcs.some((s) => s.includes("_magpie/bridge.js")), "必须加载 magpie 的 bridge")
-    assert.match(js, /magpie\.options\.get\(\)/, "要读当前选项，否则面板打开是空的")
-    assert.match(js, /magpie\.options\.set\(/, "要能写选项")
-    assert.match(js, /\.\.\.(opts|rest)/, "options.set 是整份替换，写回必须展开读到的整份 opts")
-  }
-
-  const panel = panels.find((p) => p.file.includes("first-line"))
-  assert.ok(panel, "缺少设备凭证面板")
-  const fl = panelFiles(panel)
-  assert.ok(fl.js.includes("机器凭证"), "面板写回 loader 读的「机器凭证」qimei36 选项")
-  assert.ok(fl.html.includes("device-text"), "面板需要设备凭证输入框")
-  assert.ok(fl.html.includes("local-qimei.js"), "面板加载宿主生成的本机凭证预填脚本")
-  assert.ok(!fl.html.includes('id="text"'), "首行文本输入框已移除（由插件更新内置维护）")
-  assert.ok(!fl.js.includes("提示词首行替换"), "面板不再写回首行文本选项")
-  assert.match(fl.js, /submit/, "设备凭证写回要挂在「保存」按钮的 submit 上")
-  assert.ok(!/addEventListener\("input"/.test(fl.js), "设备凭证不要边打字边写：options.set 一秒最多一次")
-
-  assert.equal(panels.some((p) => p.file.includes("vision")), false, "视觉桥接与视觉面板已移除")
-})
-
-test("面板不得自己发网络请求（沙箱里也没有网络）", () => {
-  for (const panel of panels) {
-    const { js } = panelFiles(panel)
-    assert.ok(!/\bfetch\s*\(/.test(js), "面板不该 fetch：越权也没有网络")
-  }
+test("设备凭证面板已移除：magpie.panels 不再声明，panel/ 目录已删", () => {
+  assert.equal(pkg.magpie?.panels, undefined, "不应再声明 magpie.panels")
+  assert.equal(existsSync(join(ROOT, "panel")), false, "panel/ 目录应已删除")
 })

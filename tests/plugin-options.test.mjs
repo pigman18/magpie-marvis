@@ -27,7 +27,7 @@ test("auth.options 里确实带着这两个开关（卡片上才有一行可点�
   const auth = authHooks({}, {})
   assert.ok(Array.isArray(auth.options), "auth.options 必须是数组，否则 magpie 一个开关都不画")
   const keys = auth.options.map((o) => o.key)
-  assert.deepEqual(keys, ["first_line_fallback", "first_line_always"])
+  assert.deepEqual(keys, ["official_system_always", "regen_qimei_on_risk"])
   assert.equal(PLUGIN_OPTIONS, auth.options, "同一份声明，别在别处再抄一遍")
 })
 
@@ -92,9 +92,9 @@ test("两个开关都要置顶（placement: \"top\"）—— 排在路由/模型
   }
 })
 
-test("默认值就是「被拦才兜底」：fallback 开、always 关", () => {
+test("默认值：official_system_always 关（仅 403 后注入）、regen_qimei_on_risk 开", () => {
   const byKey = Object.fromEntries(PLUGIN_OPTIONS.map((o) => [o.key, o]))
-  assert.equal(byKey.first_line_fallback.default, true, "默认要能在没配置时救回 403")
-  assert.equal(byKey.first_line_always.default, false, "默认不能改写所有请求")
-  assert.ok(byKey.first_line_always.confirm, "always 会改掉每个请求，值得一次二次确认")
+  assert.equal(byKey.official_system_always.default, false, "默认不注入官方模板，等 403 再兜底")
+  assert.ok(byKey.official_system_always.confirm, "always 会改每个带 system 的请求，值得一次二次确认")
+  assert.equal(byKey.regen_qimei_on_risk.default, true, "默认被 4100404 拒绝时自动申请新机器凭证")
 })

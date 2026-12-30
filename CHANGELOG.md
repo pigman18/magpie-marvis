@@ -3,6 +3,18 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 格式与规矩见 [UPDATING.md](./UPDATING.md)。
 
+## 0.5.2 — 2026-12-30
+
+**qimei 自动生成 / 4100404 自动换凭证 + 官方 system 模板前置**
+
+- 移除「设备凭证（qimei36）」面板（`magpie.panels` / `panel/`）与「机器凭证」插件选项；qimei36 读取顺序改为 `MARVIS_QIMEI36` → 生成缓存 `~/.cache/magpie/marvis-qimei36.json` → `native/qimei36.txt` → 本机 Marvis 客户端数据，都没有时自动生成（整份伪造真机设备画像，8 个预设）。
+- 新增插件选项「被上游拒绝时申请新的机器凭证」（`regen_qimei_on_risk`，默认开）：上游 4100404 时自动申请一枚新 qimei36 并重试一次；10 分钟内最多 3 次，用尽或生成失败进入原 4100404 冷却（10→120 分钟）。
+- 新增用量卡片操作「生成机器凭证」（`auth.action`）：手动生成一枚新 qimei36 写入缓存，下一个请求生效。
+- 首行处理改为官方 system 模板前置（对齐 zhuweiyou/magpie-marvis）：插件选项换成 `official_system_always`（默认关，仅 403 内容过滤后前置官方 Marvis system 模板重试一次；开启则每个带 system 的请求都前置），不再替换调用方 system 首行；移除 `first_line_fallback` / `first_line_always`。
+- 修复：`dev18` 按 `(openid, qimei36)` 稳定派生（不再每次随机）。
+
+> 起因：本机客户端 4100404 风控排查；qimei36 改为可自动生成并复用的真机级凭证，首行兜底对齐 zhuweiyou/magpie-marvis。
+
 ## 0.5.1 — 2026-12-29
 
 **精简模型表（去掉 7 个重复转发的旧槽位）**
