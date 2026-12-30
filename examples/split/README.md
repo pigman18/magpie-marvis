@@ -52,7 +52,7 @@ src/hooks/
 
 - **测试**：每个 hook 都能脱离宿主跑（换掉 `c.fetchXxx` 即可），`tests/semantics.test.mjs` 锁的正是这些
 - **改一处只读一个文件**：`models` 出问题就去 `src/hooks/models.mjs`，不用在 500 行里翻
-- **多站点**：`makePlugin(SITE)` 只要换个 `c` 就多一个站点，见 [MULTI-PROVIDER.md](../../MULTI-PROVIDER.md)
+- **多站点**：`makePlugin(SITE)` 只要换个 `c` 就多一个站点，拆分为多站点时自行扩展 `makePlugin`
 
 ## 验收
 

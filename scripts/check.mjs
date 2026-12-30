@@ -386,7 +386,7 @@ for (const target of ["index.mjs", "src", "README.md", "docs", "tests", "tools",
 //
 // 这两种写法都不会抛异常、magpie 也不报错，只是卡片悄悄变成「剩余额度未知」，
 // 或者算出一个假占比。实测踩过（magpie-magicrew-auth 0.3.18，三条账号全中）。
-// 判据与论证见 HOOKS.md 第三节「三条写错不报错的窗口规矩」。
+// 判据与论证见 src/quota.mjs 顶部注释。
 
 const ISO_LIKE = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/
 const ISO_STRICT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/
@@ -461,7 +461,7 @@ if (existsSync(entryJson) && pkg?.name) {
     } else {
       ok(entry.package === npmName,
          "registry 条目的 package 与 npm 包名一致",
-         "不一致会让市场认错包（UPDATING.md「包名与卡片标题不同怎么办」）",
+         "不一致会让市场认错包（见 README 安装说明）",
          `条目写 ${entry.package}，npm 包名是 ${npmName}`)
     }
     ok(typeof entry.name === "string" && entry.name.length > 0,
@@ -515,7 +515,7 @@ console.log(`\n  通过 ${passes.length} · 警告 ${warns.length} · 失败 ${f
 
 // 这个脚本只能查「能查的那部分」。剩下两件事它看不见，但漏了照样出事 ——
 // 而且通常不报错。把出口指过去，别让「脚本绿了」被当成「能发布了」。
-console.log(`  它还看不到的（${"CHECKLIST.md"}）：`)
+console.log(`  它还看不到的（人工核对项）：`)
 console.log(`    交付前 —— A 表：钩子语义、上下文窗口实测、模型错误码用了 404 还是 401`)
 console.log(`    发版前 —— B 表：只推功能分支，PR 全绿合并后才发布；直接推 main 会把坏包分发给用户\n`)
 process.exit(fails.length ? 1 : 0)

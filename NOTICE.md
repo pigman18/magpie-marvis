@@ -8,12 +8,12 @@
 - 来源：https://github.com/HanHan666666/MiraiHub（Copyright (c) 2026 HanHan666666，MIT）
 - 参考移植：https://github.com/facron2004/magpie-marvis 的 `src/marvis/local-uskey.mjs`
 - 吸收内容：纯 JS uskey 签名算法（TLV 模板 + TEA + AES + 自定义 base64），落于本项目 `src/marvis/local-uskey.mjs`。
-- 完整许可正文与说明见 [THIRD-PARTY.md](./THIRD-PARTY.md)。
+- 完整许可正文见本文件末尾「第三方许可正文」。
 
 ## unclecode/modelprint（指纹探针集）
 
 - 来源：https://github.com/unclecode/modelprint 0.8.0（Copyright (c) 2026 Unclecode / Hossein Tohidi，MIT）
-- 吸收内容：`scripts/modelprint/probes/` 探针定义与 `scripts/modelprint/*.mjs` 适配脚本，供 `scripts/modelprint-fingerprint-method.md` 的方法使用；完整许可见 `scripts/modelprint/LICENSE` 和 [THIRD-PARTY.md](./THIRD-PARTY.md)。
+- 吸收内容：`scripts/modelprint/probes/` 探针定义与 `scripts/modelprint/*.mjs` 适配脚本，供 `docs/research/modelprint-fingerprint-method.md` 的方法使用；完整许可见 `scripts/modelprint/LICENSE` 和本文件末尾「第三方许可正文」。
 
 ## magpie-community/plugins
 
@@ -50,3 +50,64 @@
   - `tests/mount.test.mjs`：入口唯一函数导出 / 九钩子 / config / loader / usage 的挂载测试结构（`tests/mount.test.mjs`）
 
 以上项目的版权归各自作者所有，按 MIT 许可使用。本项目自身同样以 MIT 许可发布，完整许可正文见 `LICENSE`。
+
+---
+
+## 第三方许可正文
+
+This project is released under the MIT License (see `LICENSE`). The following
+third-party work is included or adapted in this repository.
+
+## MiraiHub — local uskey signing algorithm
+
+- Project: MiraiHub
+- License: MIT
+- Copyright: Copyright (c) 2026 HanHan666666
+- Adapted file: `src/marvis/local-uskey.mjs`
+- Reference used for porting: `src/marvis/local-uskey.mjs` in
+  [facron2004/magpie-marvis](https://github.com/facron2004/magpie-marvis), a
+  JavaScript port of MiraiHub's uskey signing algorithm.
+
+Only the pure-JavaScript device-ticket (`uskey`) signing algorithm and its
+constants were adapted. The integration into this plugin's fingerprint modes,
+qimei36 resolution, diagnostics, and request protocol is this project's own
+work.
+
+The MiraiHub MIT license text follows:
+
+```text
+MIT License
+
+Copyright (c) 2026 HanHan666666
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## unclecode/modelprint — probe set
+
+- Project: [unclecode/modelprint](https://github.com/unclecode/modelprint) 0.8.0
+- License: MIT (full text in `scripts/modelprint/LICENSE`)
+- Copyright: Copyright (c) 2026 Unclecode (Hossein Tohidi)
+- Included files: `scripts/modelprint/probes/` and `scripts/modelprint/VERSION`;
+  the local harness scripts under `scripts/modelprint-*.mjs` are adapted from the
+  same project's probe contract (see `docs/research/modelprint-fingerprint-method.md`).
+
+Only the probe definitions and the harness adaptation are included. The
+fingerprint method notes, local measurements, and the request-throttling
+(`--delay`) / risk-abort additions are this project's own work.

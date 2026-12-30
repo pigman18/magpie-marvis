@@ -9,7 +9,7 @@
 //     实测连续 4 次请求 200（真机级）。
 //
 // 用法:
-//   node qimei-fullfake.mjs [--preset lenovo|dell|hp|lenovo-m920q|hp-elitedesk-800-g6|asus-d500sa|dell-optiplex-3080|hp-prodesk-400-g8] [--json]
+//   node qimei-fullfake.mjs [--preset <qimei-presets.json 里的 key>] [--list-presets] [--json]
 //
 // 输出:
 //   默认输出 qimei36；--json 输出 { ok, qimei36, preset, device, elapsedMs }
@@ -25,153 +25,11 @@ import { decodeResponse } from "./qimei-protocol.mjs"
 const HERE = dirname(fileURLToPath(import.meta.url))
 const QIMEI36_RX = /^[0-9a-f]{36}$/i
 
-/** 假真机预设：每个预设的字段互相自洽（CPU 描述/型号/签名、厂商/机型/主板、磁盘/网卡） */
-const PRESETS = {
-  lenovo: {
-    vendor: "LENOVO",
-    model: "ThinkCentre M720t-D252",
-    cpuDesc: "Intel64 Family 6 Model 158 Stepping 10, GenuineIntel",
-    cpuModel: "Intel(R) Core(TM) i5-9500 CPU @ 3.00GHz",
-    cpuSig: "BFEBFBFF000906EA",
-    diskModel: "SAMSUNG MZVLB256HBHQ-000L7",
-    diskSn: "S4ELNX0M123456",
-    nicName: "Intel(R) Ethernet Connection (7) I219-LM",
-    oui: "a4bb6d",
-    boardSn: "PF2X9K3A",
-    gpu: "Intel(R) UHD Graphics 630",
-    gpupci: "PCI\\VEN_8086&DEV_3E92&SUBSYS_313017AA&REV_00",
-    biosDate: "2020-11-25 15:12:40",
-    biosDay: "11/25/2020",
-    user: "LENOVOPC",
-    ip: "192.168.1.23",
-  },
-  dell: {
-    vendor: "Dell Inc.",
-    model: "OptiPlex 7090",
-    cpuDesc: "Intel64 Family 6 Model 165 Stepping 5, GenuineIntel",
-    cpuModel: "Intel(R) Core(TM) i7-10700 CPU @ 2.90GHz",
-    cpuSig: "BFEBFBFF000A0655",
-    diskModel: "SK hynix PC711 NVMe SK hynix 512GB",
-    diskSn: "S6HYNX0M654321",
-    nicName: "Intel(R) Ethernet Connection (14) I219-LM",
-    oui: "3c970e",
-    boardSn: "0000_0000_0000_0000_0026_B728_39B2_5D35.",
-    gpu: "Intel(R) UHD Graphics 630",
-    gpupci: "PCI\\VEN_8086&DEV_9BC5&SUBSYS_0A1B1028&REV_05",
-    biosDate: "2021-06-18 10:22:31",
-    biosDay: "06/18/2021",
-    user: "DESKTOP-8K2M1A",
-    ip: "192.168.1.45",
-  },
-  hp: {
-    vendor: "HP",
-    model: "HP ProDesk 600 G6 Desktop Mini PC",
-    cpuDesc: "Intel64 Family 6 Model 165 Stepping 3, GenuineIntel",
-    cpuModel: "Intel(R) Core(TM) i5-10500T CPU @ 2.30GHz",
-    cpuSig: "BFEBFBFF000A0653",
-    diskModel: "WDC PC SN530 SDBPNPZ-512G-1006",
-    diskSn: "S6WCNX0M987654",
-    nicName: "Intel(R) Ethernet Connection (11) I219-LM",
-    oui: "d0c637",
-    boardSn: "CZC0123456",
-    gpu: "Intel(R) UHD Graphics 630",
-    gpupci: "PCI\\VEN_8086&DEV_9BC8&SUBSYS_8757103C&REV_05",
-    biosDate: "2021-03-10 09:15:00",
-    biosDay: "03/10/2021",
-    user: "HP-PC",
-    ip: "192.168.1.77",
-  },
-  "lenovo-m920q": {
-    vendor: "LENOVO",
-    model: "ThinkCentre M920q",
-    cpuDesc: "Intel64 Family 6 Model 158 Stepping 10, GenuineIntel",
-    cpuModel: "Intel(R) Core(TM) i7-9700T CPU @ 2.00GHz",
-    cpuSig: "BFEBFBFF000906EA",
-    diskModel: "SAMSUNG MZVLB256HAHQ-000L7",
-    diskSn: "S3G8NX0M234567",
-    nicName: "Intel(R) Ethernet Connection (7) I219-LM",
-    oui: "a4bb6d",
-    boardSn: "PF1X8L2B",
-    gpu: "Intel(R) UHD Graphics 630",
-    gpupci: "PCI\\VEN_8086&DEV_3E92&SUBSYS_313017AA&REV_00",
-    biosDate: "2019-08-14 11:30:22",
-    biosDay: "08/14/2019",
-    user: "TINYPC",
-    ip: "192.168.1.31",
-  },
-  "hp-elitedesk-800-g6": {
-    vendor: "HP",
-    model: "HP EliteDesk 800 G6 Tower PC",
-    cpuDesc: "Intel64 Family 6 Model 165 Stepping 5, GenuineIntel",
-    cpuModel: "Intel(R) Core(TM) i7-10700 CPU @ 2.90GHz",
-    cpuSig: "BFEBFBFF000A0655",
-    diskModel: "WDC PC SN730 SDBPNTY-512G-1006",
-    diskSn: "WEDLX0M345678",
-    nicName: "Intel(R) Ethernet Connection (11) I219-LM",
-    oui: "d0c637",
-    boardSn: "CZC0123ABC",
-    gpu: "Intel(R) UHD Graphics 630",
-    gpupci: "PCI\\VEN_8086&DEV_9BC5&SUBSYS_8757103C&REV_05",
-    biosDate: "2021-01-20 09:05:11",
-    biosDay: "01/20/2021",
-    user: "ELITEDESK",
-    ip: "192.168.1.52",
-  },
-  "asus-d500sa": {
-    vendor: "ASUS",
-    model: "ExpertCenter D500SA",
-    cpuDesc: "Intel64 Family 6 Model 165 Stepping 3, GenuineIntel",
-    cpuModel: "Intel(R) Core(TM) i5-10400 CPU @ 2.90GHz",
-    cpuSig: "BFEBFBFF000A0653",
-    diskModel: "WDC PC SN530 SDBPNPZ-256G-1002",
-    diskSn: "WDX6NX0M456789",
-    nicName: "Realtek PCIe GbE Family Controller",
-    oui: "00e04c",
-    boardSn: "M2N0CV123456",
-    gpu: "Intel(R) UHD Graphics 630",
-    gpupci: "PCI\\VEN_8086&DEV_9BC8&SUBSYS_86941043&REV_05",
-    biosDate: "2020-12-08 14:42:00",
-    biosDay: "12/08/2020",
-    user: "ASUS-PC",
-    ip: "192.168.1.64",
-  },
-  "dell-optiplex-3080": {
-    vendor: "Dell Inc.",
-    model: "OptiPlex 3080",
-    cpuDesc: "Intel64 Family 6 Model 165 Stepping 3, GenuineIntel",
-    cpuModel: "Intel(R) Core(TM) i5-10500 CPU @ 3.10GHz",
-    cpuSig: "BFEBFBFF000A0653",
-    diskModel: "Micron 2300 NVMe 512GB",
-    diskSn: "2020E1M567890",
-    nicName: "Intel(R) Ethernet Connection (11) I219-LM",
-    oui: "3c970e",
-    boardSn: "0000_0000_0000_0000_0018_C4D1_2A7E_9F12.",
-    gpu: "Intel(R) UHD Graphics 630",
-    gpupci: "PCI\\VEN_8086&DEV_9BC8&SUBSYS_0A1B1028&REV_05",
-    biosDate: "2021-04-02 16:20:45",
-    biosDay: "04/02/2021",
-    user: "OFFICE-PC",
-    ip: "192.168.1.88",
-  },
-  "hp-prodesk-400-g8": {
-    vendor: "HP",
-    model: "HP ProDesk 400 G8 SFF",
-    cpuDesc: "Intel64 Family 6 Model 167 Stepping 1, GenuineIntel",
-    cpuModel: "Intel(R) Core(TM) i5-11400 CPU @ 2.60GHz",
-    cpuSig: "BFEBFBFF000A0671",
-    diskModel: "KIOXIA KBG40ZNV256G",
-    diskSn: "54LX0M678901",
-    nicName: "Intel(R) Ethernet Connection (14) I219-LM",
-    oui: "d0c637",
-    boardSn: "CZC0234DEF",
-    gpu: "Intel(R) UHD Graphics 730",
-    gpupci: "PCI\\VEN_8086&DEV_4C8A&SUBSYS_8812103C&REV_04",
-    biosDate: "2021-09-15 10:10:00",
-    biosDay: "09/15/2021",
-    user: "HP-400G8",
-    ip: "192.168.1.99",
-  },
-}
+/** 假真机预设从 JSON 加载：每个预设的字段互相自洽（CPU 描述/型号/签名、厂商/机型/主板、磁盘/网卡/BIOS） */
+const PRESETS_FILE = join(HERE, "qimei-presets.json")
+const presetDoc = JSON.parse(readFileSync(PRESETS_FILE, "utf8"))
+/** 预设集合：key 为 CLI / 日志用的槽位名，value 为设备画像 */
+export const PRESETS = presetDoc.presets ?? presetDoc
 
 function rnd(n) {
   return Math.floor(Math.random() * 10 ** n).toString()
@@ -345,8 +203,11 @@ async function main() {
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === "--preset") opts.preset = argv[++i]
     else if (argv[i] === "--json") opts.json = true
-    else if (argv[i] === "--help" || argv[i] === "-h") {
-      console.log(`用法: node qimei-fullfake.mjs [--preset ${Object.keys(PRESETS).join("|")}] [--json]`)
+    else if (argv[i] === "--list-presets") {
+      console.log(PRESET_NAMES.join("\n"))
+      return
+    } else if (argv[i] === "--help" || argv[i] === "-h") {
+      console.log(`用法: node qimei-fullfake.mjs [--preset ${Object.keys(PRESETS).join("|")}] [--list-presets] [--json]`)
       return
     }
   }

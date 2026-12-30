@@ -85,7 +85,7 @@ const npmAlready = ALSO_NPM && npmHasVersion(npmName, version)
 
 const changelogPath = join(ROOT, "CHANGELOG.md")
 if (!existsSync(changelogPath)) {
-  bad("没有 CHANGELOG.md —— 用户感知不到这一版改了什么（UPDATING.md 第 0 步）")
+  bad("没有 CHANGELOG.md —— 用户感知不到这一版改了什么")
 }
 
 /** 从 CHANGELOG 里抽出某个版本那一节（到下一个 ## 为止） */

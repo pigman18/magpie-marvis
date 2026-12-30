@@ -1,7 +1,14 @@
 # 更新记录
 
 > 每个版本一节，**一条一行**，说用户能感知的变化。
-> 格式与规矩见 [UPDATING.md](./UPDATING.md)。
+> 每个版本一节，一条一行。
+
+## 0.5.3 — 2026-12-30
+
+**qimei 设备预设扩充到 32 个商用台式机机型**
+
+- 预设配置从 `src/marvis/qimei-fullfake.mjs` 迁移到 `src/marvis/qimei-presets.json`；在原有 8 个基础上补充 Lenovo / Dell / HP / ASUS / Acer 常见企业统一采购机型，覆盖 ThinkCentre、启天、OptiPlex、ProDesk / EliteDesk、ExpertCenter、Veriton。
+- 每个预设保持 CPU / GPU / 磁盘 / 网卡 / BIOS / 序列号自洽，`model`、`boardSn`、`diskSn` 唯一；新增 `--list-presets` 和预设结构校验测试。
 
 ## 0.5.2 — 2026-12-30
 
@@ -79,7 +86,7 @@
 
 - 供应商设置面板改名为「Marvis 设置」，新增「设备凭证（qimei36）」输入行：打开设置时默认填入本机 Marvis 客户端的 qimei36（可直接复制到 Linux / Docker 填写），也可手动填写 36 位 hex 覆盖；留空或与本机值相同 = 自动从客户端读取，环境变量 `MARVIS_QIMEI36` 优先级更高；无效格式不保存（面板沙箱无法提供「获取凭证」按钮）。
 - 插件宿主启动时把本机 qimei36 写入运行时文件 `panel/local-qimei.js` 供面板预填（`.gitignore` 忽略、不进 npm 包；只含 qimei36，不含登录 token）。
-- README 与 `scripts/modelprint-fingerprint-method.md` 记录 2026-12-25 实测最新客户端：`Application 1.60.3800.108` / `win32-native 1.60.3800.813` / `MarvisAgent 1.60.3800.870` / `MarvisHost 1.60.3800.89`；`marvis/deepseek-v4.1-flash-official` 14 项指纹复测（`err-maxtokens` 变为 `accepted 10^9 (silently capped)`，其余不变），模型仍为 8 个槽位。
+- README 与 `docs/research/modelprint-fingerprint-method.md` 记录 2026-12-25 实测最新客户端：`Application 1.60.3800.108` / `win32-native 1.60.3800.813` / `MarvisAgent 1.60.3800.870` / `MarvisHost 1.60.3800.89`；`marvis/deepseek-v4.1-flash-official` 14 项指纹复测（`err-maxtokens` 变为 `accepted 10^9 (silently capped)`，其余不变），模型仍为 8 个槽位。
 
 ## 0.4.4 — 2026-12-22
 
@@ -130,7 +137,7 @@
   - 直连 Marvis 上游实测：official/external 准确识别测试图 `VISION-7F3A-92`；
     volcengine 直连 300s 超时，且上游收到的是 `<image_base64>` 截断文本占位、无法识图。
 - **纯 JS 本地 uskey（默认）**：新增 `src/marvis/local-uskey.mjs`（MiraiHub MIT 算法，
-  见 [THIRD-PARTY.md](./THIRD-PARTY.md)）；`MARVIS_USKEY_MODE=local|native`，默认 `local`，
+  见 [NOTICE.md](./NOTICE.md)）；`MARVIS_USKEY_MODE=local|native`，默认 `local`，
   保留 native Beacon 与 `MARVIS_USKEY_URL`；缺 36 位 hex qimei36 时显式报错，不静默随机。
 - **请求形状更新**（`src/marvis/protocol.mjs`）：`Marvis-Scene: agent_chat`、`agentTag=main`、
   `reqScene=0`、`taskType=user`、`clientPlatform=Windows`、`isIoa=false`；聊天请求
@@ -152,7 +159,7 @@
 - **文档与指纹工具**：README / FIX-4100404 重写为全新插件说明并声明最新客户端要求；
   加入 `scripts/modelprint-*` 与 `scripts/modelprint/`（unclecode/modelprint 0.8.0，MIT），
   2026-12-19 指纹与直连读图结果记录在
-  [scripts/modelprint-fingerprint-method.md](./scripts/modelprint-fingerprint-method.md) 9.3。
+  [docs/research/modelprint-fingerprint-method.md](./docs/research/modelprint-fingerprint-method.md) 9.3。
 - **测试**：226 tests / 222 pass / 4 skipped（e2e-live 需凭据）；含协议形状、固定向量 uskey、
   模型表、响应头解析、model_route mock 单测。
 

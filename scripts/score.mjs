@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 80 分评分卡 —— 可执行版。规则见 SCORING.md。
+// 80 分评分卡 —— 可执行版。规则见 README.md。
 //
 //   node scripts/score.mjs                # 给自己打分（当前目录）
 //   node scripts/score.mjs ../my-plugin   # 给别的仓库打分
