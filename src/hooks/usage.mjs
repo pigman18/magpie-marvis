@@ -11,6 +11,7 @@
 import { usage as buildUsage, usageWindow } from "../quota.mjs"
 import { businessHeaders } from "../marvis/protocol.mjs"
 import { BASE } from "../context.mjs"
+import { cardActions } from "./action.mjs"
 
 const WALLET_URL = `${BASE}/v3/marvis_get_wallet`
 
@@ -56,7 +57,7 @@ function recordFailure(err) {
   }
 }
 
-export function usageHook() {
+export function usageHook(input) {
   return async (getAuth) => {
     const auth = await getAuth()
     const meta = auth?.metadata ?? {}
@@ -66,8 +67,9 @@ export function usageHook() {
       guid: String(meta.guid ?? ""),
       loginType: String(meta.loginType ?? "1"),
     }
+    const actions = cardActions(input)
     if (!acct.accessToken || !acct.openid) {
-      return { error: "尚未登录 Marvis", windows: [] }
+      return { error: "尚未登录 Marvis", windows: [], ...(actions ? { actions } : {}) }
     }
 
     /** @type {any} */
@@ -87,7 +89,7 @@ export function usageHook() {
     } catch (err) {
       recordFailure(err)
       // 读取失败不要把整次判死：返回空窗口 + error，magpie 会保留旧值
-      return { error: `读取令牌钱包失败：${/** @type {any} */ (err)?.message ?? err}`, windows: [] }
+      return { error: `读取令牌钱包失败：${/** @type {any} */ (err)?.message ?? err}`, windows: [], ...(actions ? { actions } : {}) }
     }
 
     const total = Number(wallet.total_tokens ?? 0)
@@ -112,6 +114,7 @@ export function usageHook() {
           ? [usageWindow({ name: "冻结中", textOnly: true, display: `冻结 ${fmt(frozen)}` })]
           : []),
       ],
+      ...(actions ? { actions } : {}),
     })
   }
 }

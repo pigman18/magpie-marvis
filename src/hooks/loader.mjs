@@ -9,11 +9,13 @@
 // ⚠ 实测：把 UAL 签名头（md5 body+ts+accessKey+nonce）加到模型网关上是**错的** ——
 //   会从 403 风控变成 401 登录态过期。那套只用于 /v3/*。
 
-import { BASE_V1, DEFAULT_MODEL, DISPLAY_BY_SLOT, IMAGE_SLOT, PROVIDER, canonicalModelId, isUnavailableModel, DEVICE_CREDENTIAL_OPTION_KEY } from "../context.mjs"
+import { BASE_V1, DEFAULT_MODEL, DISPLAY_BY_SLOT, IMAGE_SLOT, PROVIDER, canonicalModelId, isUnavailableModel, REGEN_QIMEI_OPTION_KEY } from "../context.mjs"
 import { llmHeaders, newResponseId } from "../marvis/protocol.mjs"
+import { prependOfficialSystem } from "../marvis/system-prefix.mjs"
 import { parseServedMeta, hasServedMeta, formatServedMeta } from "../marvis/served.mjs"
 import { modelRouteEnabled, routeModel } from "../marvis/model-route.mjs"
-import { riskCooldownRemainingMs, recordRiskBlock, clearRiskCooldown } from "../marvis/cooldown.mjs"
+import { riskCooldownRemainingMs, recordRiskBlock, clearRiskCooldown, regenCount, recordRegen, clearRegen, regenMax, REGEN_MAX } from "../marvis/cooldown.mjs"
+import { generateQimeiForUskey } from "../marvis/fingerprint.mjs"
 import { normalizeTools } from "../marvis/tool-schema.mjs"
 import { InvalidImageError, normalizeMessages } from "../marvis/images.mjs"
 import { ImageError, generateImages } from "../marvis/image.mjs"
@@ -76,196 +78,6 @@ const SYSTEM_REJECTED_HINT =
   "插件已把 system / developer 折叠成 user 角色重试一次，仍未通过；" +
   "还是失败可把 system 首行原样带到 QQ 群 451129479。"
 
-// ── 首行兜底（插件选项 firstLine）────────────────────────────────────
-//
-// 为什么要有它：上游拦的是「system 首行里的身份词对」，而**哪句能过一直在变**。
-// 0.4.9 起首行文本完全由插件内置维护，不再读取用户自定义文本；内容取自本机官方客户端
-// main-auto / agent_chat 抓包日志的 system 首行 `# 角色定位`（2026-12-28 实测 200）。
-// 整行替换：只换 system 消息的第一行，第二行起原样。
-//
-// 两个开关由 **magpie 渲染在供应商卡片里**（`auth.options`，见 context.mjs 的 PLUGIN_OPTIONS），
-// 用户在编辑器里点 Off/On 即生效，插件用 `input.magpie.option("marvis", key)` 读，
-// **不用重启**（magpie 每次调用都现读）：
-//
-//   first_line_fallback（默认开）被拦时换内置首行重试一次 → blocked
-//   first_line_always  （默认关）每个请求都换内置首行      → always
-//   两个都关                                              → off（一个字节都不改）
-
-/** 插件内置首行：取自本机官方客户端 main-auto / agent_chat 抓包日志（15 条），实测 200 */
-const FALLBACK_FIRST_LINE = "# 角色定位"
-
-
-/**
- * 读一次「首行改写」配置。
- *
- * 开关从 magpie 现读（`input.magpie.option(provider, key)`，用户点一下就到，不用重启）；
- * 文本从插件选项的 JSON 读（`magpie.options.firstLine.text`）。任何形状不对的值都退回默认
- * （fallback 开 + 内置兜底句），绝不因为配置写错而让请求失败。
- *
- * @param {unknown} input   magpie 给插件的 input（`input.magpie.option` 在里面）
- * @param {unknown} options 插件选项（设置页那个 JSON）
- * @returns {{ mode: "off" | "blocked" | "always", text: string }}
- */
-/**
- * 面板选项里填写的设备凭证 qimei36（36 位 hex）。环境变量 MARVIS_QIMEI36 优先，
- * 它存在时这里返回空，交给 qimei36Of() 按原有顺序处理；无效/留空同样返回空（自动读取客户端）。
- * @param {unknown} options 插件选项
- * @returns {string}
- */
-function deviceCredentialOption(options) {
-  if (String(process.env.MARVIS_QIMEI36 ?? "").trim()) return ""
-  let opts = options
-  if (typeof opts === "string") {
-    try {
-      opts = JSON.parse(opts)
-    } catch {
-      opts = {}
-    }
-  }
-  const raw =
-    typeof opts?.[DEVICE_CREDENTIAL_OPTION_KEY] === "string"
-      ? opts[DEVICE_CREDENTIAL_OPTION_KEY]
-      : typeof opts?.qimei36 === "string"
-        ? opts.qimei36
-        : ""
-  const v = String(raw).trim().toLowerCase()
-  return /^[0-9a-f]{36}$/.test(v) ? v : ""
-}
-
-function firstLineOption(input, _options) {
-  // 首行文本由插件控制：忽略旧版本用户文本选项（提示词首行替换 / text / firstLine.text），
-  // 固定使用抓包日志中的内置首行。只读取两个布尔开关。
-  const switched = (key, fallback) => {
-    try {
-      const v = input?.magpie?.option?.(PROVIDER, key)
-      return typeof v === "boolean" ? v : fallback
-    } catch {
-      return fallback
-    }
-  }
-  const always = switched("first_line_always", false)
-  const blocked = switched("first_line_fallback", true)
-  const mode = always ? "always" : blocked ? "blocked" : "off"
-  return { mode, text: FALLBACK_FIRST_LINE }
-}
-
-/**
- * 把 system 消息的**第一行**整行换掉（第二行起原样）。
- *
- * 只动第一条 system 消息 —— 再往后的 system 不是身份句的常见位置，改了反而多余。
- * 没有 system 消息时原样返回（调用方据此判断有没有改动）。
- *
- * @param {unknown} messages
- * @param {string} text
- * @returns {unknown}
- */
-function withFirstLine(messages, text) {
-  if (!Array.isArray(messages)) return messages
-  let touched = false
-  const out = messages.map((message) => {
-    if (touched) return message
-    if (!message || typeof message !== "object") return message
-    if (message.role !== "system" || typeof message.content !== "string") return message
-    touched = true
-    const line = firstLineOf(message.content)
-    return { ...message, content: text + message.content.slice(line.length) }
-  })
-  return touched ? out : messages
-}
-
-/**
- * 把 system 提示词的**第一行**换成 `text` —— 三种协议一次覆盖。
- *
- *   chat（/v1/chat/completions）        `messages[]` 里第一条 `role: "system"`
- *   responses（/v1/responses）          顶层 `instructions`（字符串）
- *   anthropic（/v1/messages）           顶层 `system`：字符串，或 `[{type:"text", text}]` 数据块
- *
- * 为什么三处都要看：magpie 会把客户的协议折成 provider 的 chat 上游，但**折法不止一种**
- * （issue #62：Claude Desktop 走 /v1/messages 时 always 选项等于空操作）。
- * 抓到哪处换哪处，其余字段一个字节不动；都没命中就把原对象原样返回（调用方靠引用判「有没有改」）。
- *
- * 来历：#62 由 @zhey80 定位（同一模型只改首行长度，比对 usage.jsonl 的 up_bytes 差值 = 多加的字符数，
- * 证明首行没被替换）。
- *
- * @param {object} json  请求体
- * @param {string} text  要写进去的第一行（整行替换，行内其余内容与后续行不动）
- * @returns {object} 改过的**新对象**，或原对象（没得改）
- */
-function withFirstLineInBody(json, text) {
-  if (!json || typeof json !== "object") return json
-  let out = json
-  let changed = false
-
-  const messages = withFirstLine(out.messages, text)
-  if (messages !== out.messages) {
-    out = { ...out, messages }
-    changed = true
-  }
-
-  if (typeof out.instructions === "string" && out.instructions.trim()) {
-    const line = firstLineOf(out.instructions)
-    const next = text + out.instructions.slice(line.length)
-    if (next !== out.instructions) {
-      out = { ...out, instructions: next }
-      changed = true
-    }
-  }
-
-  if (typeof out.system === "string" && out.system.trim()) {
-    const line = firstLineOf(out.system)
-    const next = text + out.system.slice(line.length)
-    if (next !== out.system) {
-      out = { ...out, system: next }
-      changed = true
-    }
-  } else if (Array.isArray(out.system)) {
-    let done = false
-    const blocks = out.system.map((block) => {
-      if (done || !block || typeof block !== "object") return block
-      if (block.type !== "text" || typeof block.text !== "string") return block
-      done = true
-      const line = firstLineOf(block.text)
-      return { ...block, text: text + block.text.slice(line.length) }
-    })
-    if (done) {
-      out = { ...out, system: blocks }
-      changed = true
-    }
-  }
-
-  return changed ? out : json
-}
-
-/**
- * 请求体里**当前**那行 system 首行（三处协议都看）。
- *
- * 403 兜底重试要先问一句「是不是已经是用户那句了」—— 已经是就别再白打一次。
- *
- * @param {object} json
- * @returns {string}
- */
-function firstLineInBody(json) {
-  if (!json || typeof json !== "object") return ""
-  const messages = Array.isArray(json.messages) ? json.messages : []
-  for (const message of messages) {
-    if (!message || message.role !== "system") continue
-    const text = typeof message.content === "string" ? message.content : ""
-    if (text.trim()) return firstLineOf(text).trim()
-  }
-  if (typeof json.instructions === "string" && json.instructions.trim()) {
-    return firstLineOf(json.instructions).trim()
-  }
-  if (typeof json.system === "string" && json.system.trim()) return firstLineOf(json.system).trim()
-  if (Array.isArray(json.system)) {
-    for (const block of json.system) {
-      if (!block || typeof block !== "object" || block.type !== "text") continue
-      if (typeof block.text === "string" && block.text.trim()) return firstLineOf(block.text).trim()
-    }
-  }
-  return ""
-}
-
-
 /**
  * 构造一个错误 Response。
  * @param {number} status
@@ -281,40 +93,6 @@ function errorResponse(status, code, message, headers = {}) {
     status,
     headers: { "content-type": "application/json", ...headers },
   })
-}
-
-/**
- * 把会被上游内容过滤拦下的身份句改写成能放行的形态。
- *
- * ⚠ 只改 system 消息**第一行**里的身份短语 —— 那是上游唯一会拦的位置；
- *   user / assistant 里的同一句上游本来就放行，改了反而是多余改动。
- * ⚠ 门禁不变：只把词间那一个空格换成连字符，其余字符一个都不碰；
- *   已经写成连字符 / 破折号的形态没有空格可换，仍然原样发出（0.2.30 的用例继续守着）。
- * ⚠ 返回**新数组**才表示改过 —— 调用方据此决定要不要重新序列化 body（并去掉 content-length）。
- *
- * @param {unknown} messages
- * @returns {unknown}
- */
-function firstLineOf(text) {
-  const cut = text.indexOf("\n")
-  return cut < 0 ? text : text.slice(0, cut)
-}
-
-/**
- * 这次请求里的 system 首行 —— 403 兜底重试拿它跟用户自己那句比：一样就不再白试一次。
- *
- * @param {unknown} bodyString
- * @returns {string}
- */
-function systemFirstLineOf(bodyString) {
-  if (typeof bodyString !== "string") return ""
-  let json = null
-  try {
-    json = JSON.parse(bodyString)
-  } catch {
-    return ""
-  }
-  return firstLineInBody(json)
 }
 
 /**
@@ -513,7 +291,9 @@ function credsOf(auth) {
   }
 }
 
-export function loaderHook(input, options = {}) {
+export function loaderHook(input, options = {}, deps = {}) {
+  /** 4100404 时生成新 qimei36（测试可注入 deps.generate） */
+  const generateQimei = deps.generate || generateQimeiForUskey
   return async (getAuth) => {
     const initial = credsOf(await getAuth())
     if (!initial.accessToken || !initial.openid) {
@@ -525,7 +305,13 @@ export function loaderHook(input, options = {}) {
       apiKey: "placeholder",
       fetch: async (target, init) => {
         // ⚠ 每次请求都现读开关：magpie 的 option() 本来就是现查的，改了立刻生效
-        const firstLine = firstLineOption(input, options)
+        const officialSystemAlways = (() => {
+          try {
+            return input?.magpie?.option?.(PROVIDER, "official_system_always") === true
+          } catch {
+            return false
+          }
+        })()
         const url = typeof target === "string" ? target : target instanceof URL ? target.href : target.url
 
         // 文生图：magpie 的 draw 把 /images/generations 打到插件 baseURL 上，经本 fetch。
@@ -649,7 +435,6 @@ export function loaderHook(input, options = {}) {
               ...(responseId ? { responseId } : {}),
               ...(routeMeta?.modelLevel ? { modelLevel: routeMeta.modelLevel } : {}),
               ...(routeMeta?.experimentId ? { experimentId: routeMeta.experimentId } : {}),
-              qimei36: deviceCredentialOption(options),
             })
           } catch (err) {
             throw new HeaderUnavailable(err?.message ?? String(err))
@@ -685,12 +470,17 @@ export function loaderHook(input, options = {}) {
             delete merged["Content-Encoding"]
           }
           const res = await fetch(url, { ...init, body: payload, headers: merged })
-          // 上游成功（2xx）说明设备已恢复：清除该设备冷却与退避轮次
+          // 上游成功（2xx）说明设备已恢复：清除该设备冷却与退避轮次，以及自动申请计数
           if (res?.ok) {
             try {
               clearRiskCooldown(creds.guid, "")
             } catch {
               /* 冷却状态写失败不影响响应 */
+            }
+            try {
+              clearRegen(creds.guid, "")
+            } catch {
+              /* 计数状态写失败不影响响应 */
             }
           }
           // 只读模型元信息响应头（不读业务流、不打印凭据头）；MARVIS_LOG_SERVED=0 可关闭日志
@@ -703,6 +493,109 @@ export function loaderHook(input, options = {}) {
             /* 观测失败不影响响应 */
           }
           return res
+        }
+
+        /** 「被上游拒绝时申请新的机器凭证」开关（默认开；只有显式 false 才关） */
+        const regenEnabled = () => {
+          try {
+            return input?.magpie?.option?.(PROVIDER, REGEN_QIMEI_OPTION_KEY) !== false
+          } catch {
+            return true
+          }
+        }
+
+        /**
+         * 4100404 后：开关开、没设 MARVIS_QIMEI36、窗口内次数未用尽 → 生成新 qimei 并重试一次。
+         * 返回：{ ok:true, res } 重试成功；{ ok:false, reason, used, max } 没成功
+         *   reason: exhausted（窗口内次数用尽）/ generate_failed / retry_failed / retry_error；
+         * 返回 null 表示不重试（开关关 / 环境变量强制）。
+         */
+        const tryRegenAndRetry = async (payload) => {
+          if (!regenEnabled()) return null
+          if (String(process.env.MARVIS_QIMEI36 ?? "").trim()) return null
+          let max = REGEN_MAX
+          try {
+            max = regenMax()
+          } catch {
+            /* 用默认上限 */
+          }
+          let used = 0
+          try {
+            used = regenCount(creds.guid, "")
+          } catch {
+            /* 状态读不到按 0 */
+          }
+          if (used >= max) return { ok: false, reason: "exhausted", used, max }
+          let qimei = ""
+          try {
+            qimei = await generateQimei()
+          } catch (err) {
+            try {
+              console.warn(`[marvis-regen] 生成新机器凭证失败：${err?.message ?? err}`)
+            } catch {
+              /* 日志失败不影响 */
+            }
+            return { ok: false, reason: "generate_failed", used, max }
+          }
+          try {
+            recordRegen(creds.guid, "")
+          } catch {
+            /* 状态写失败不拦重试 */
+          }
+          let retry
+          try {
+            retry = await callUpstream(payload)
+          } catch (err) {
+            return { ok: false, reason: "retry_error", err, used, max, qimei }
+          }
+          if (retry?.ok) return { ok: true, res: retry, qimei, used, max }
+          let retryText = ""
+          try {
+            retryText = await retry.clone().text()
+          } catch {
+            /* 读不出来按状态码 */
+          }
+          return { ok: false, reason: "retry_failed", retryText, status: retry?.status, qimei, used, max }
+        }
+
+        /**
+         * 4100404 的统一处理：先尝试自动换新凭证重试一次；用尽/失败时按原逻辑进入真正冷却。
+         * 只有「重试成功」或「窗口内次数未用尽」不记冷却；其余一律 recordRiskBlock。
+         */
+        const handleRisk = async (text, payload) => {
+          const regen = await tryRegenAndRetry(payload)
+          if (regen?.ok) {
+            try {
+              clearRegen(creds.guid, "")
+            } catch {
+              /* 忽略 */
+            }
+            try {
+              console.warn(`[marvis-regen] 4100404 → 已申请新机器凭证 ${regen.qimei} 并重试成功`)
+            } catch {
+              /* 忽略 */
+            }
+            return normalizeStreaming(regen.res)
+          }
+          if (regen && regen.reason === "retry_failed" && RISK_BLOCK.test(regen.retryText ?? "")) {
+            let nowUsed = regen.used
+            let max = regen.max ?? REGEN_MAX
+            try {
+              nowUsed = regenCount(creds.guid, "")
+              max = regenMax()
+            } catch {
+              /* 用返回值里的 */
+            }
+            if (nowUsed >= max) return riskBlockedResponse(text)
+            return errorResponse(
+              403,
+              "risk_blocked",
+              `上游风控拦截（4100404）：已自动申请新机器凭证并重试，仍被拒绝（10 分钟内第 ${nowUsed}/${max} 次）。` +
+                `下次请求会继续申请新凭证；达到上限将进入冷却。原始返回：${text.slice(0, 200)}`,
+            )
+          }
+          // 开关关 / 环境变量强制 / 次数用尽 / 生成失败 / 重试撞上非 4100404 错误 → 原 fail-fast 逻辑
+          return riskBlockedResponse(text)
         }
 
         /** 上游给流式响应时带的是 text/plain，但 body 是标准 SSE —— 归一化 content-type */
@@ -735,7 +628,7 @@ export function loaderHook(input, options = {}) {
             } catch {
               /* 读不出来就按状态码判 */
             }
-            if (RISK_BLOCK.test(retryText)) return riskBlockedResponse(retryText)
+            if (RISK_BLOCK.test(retryText)) return handleRisk(retryText, JSON.stringify(next))
             if (AUTH_EXPIRED.test(retryText) || retry.status === 401) {
               return errorResponse(401, "sign_in_expired", "Marvis 登录态已过期，请重新登录。", {
                 "X-Magpie-Sign-In": "expired",
@@ -747,10 +640,10 @@ export function loaderHook(input, options = {}) {
           }
         }
 
-        /** 403 兜底：把 system 首行换成兜底句，**重试一次**（非 4100406 的「首行内容过滤」路径） */
-        const retryWithFallbackFirstLine = async (json) => {
-          const next = withFirstLineInBody(json, firstLine.text)
-          if (next === json) return null // 三处都找不到 system 文本，无从下手
+        /** 403 内容过滤兜底：把官方 Marvis system 模板前置到 system 最前面，**重试一次**（非 4100406 路径） */
+        const retryWithOfficialSystemPrefix = async (json) => {
+          const next = prependOfficialSystem(json)
+          if (next === json) return null // 没有 system / 空 system / 已经是官方开头
           return retryWithJson(next)
         }
 
@@ -764,17 +657,11 @@ export function loaderHook(input, options = {}) {
         // 把当前显示名（如 auto / HY-Vision-2.0-instruct）归一成上游槽位名；
         // 0.4.0 不再支持旧数字下标或旧显示名别名。
         let body = init?.body
-        /** 改写前的原始请求体 —— 403 诊断要靠它判断上游拦的是哪句身份声明（body 可能已被改写） */
-        const originalBody = typeof body === "string" ? body : ""
         /** @type {string | null} 命中「明确不可用」名单的模型 ID */
         let unavailableModel = null
-        /** 请求体里的 system 首行 —— 403 兜底重试拿它比「是不是已经是用户那句」 */
-        let systemFirstLine = ""
         /** 解析后的请求体 —— 403 兜底重试要用它重建 body */
         let requestJson = null
         if (typeof body === "string") {
-          // 只做标记，不改 body —— 命中与否只影响错误文案
-          systemFirstLine = systemFirstLineOf(originalBody)
           let json = null
           try {
             json = JSON.parse(body)
@@ -822,11 +709,11 @@ export function loaderHook(input, options = {}) {
 
               // 视觉桥接已移除：图片只做格式归一（URL/base64/Anthropic → data URI），
               // 由上游模型自行决定是否支持；不支持图片的槽位（如 volcengine）不会本地改写。
-              // mode=always：用户明确要求「每个请求都换成我填的那句」
-              if (firstLine.mode === "always") {
-                const forced = withFirstLineInBody(json, firstLine.text)
-                if (forced !== json) {
-                  json = forced
+              // official_system_always：每个带 system 的请求都前置官方 Marvis system 模板（不等 403）
+              if (officialSystemAlways) {
+                const prefixed = prependOfficialSystem(json)
+                if (prefixed !== json) {
+                  json = prefixed
                   changed = true
                 }
               }
@@ -834,7 +721,7 @@ export function loaderHook(input, options = {}) {
             if (changed) {
               body = JSON.stringify(json)
               // requestJson 必须指向真正发出去的那份 body：always 会把 json 换成新对象
-              // （withFirstLineInBody 返回新对象），不跟上的话 4100406 折叠重试拿的是未改首行的旧对象。
+              // （prependOfficialSystem 返回新对象），不跟上的话 4100406 折叠重试拿的是未加前缀的旧对象。
               requestJson = json
             }
           }
@@ -871,13 +758,10 @@ export function loaderHook(input, options = {}) {
           })
         }
         if (RISK_BLOCK.test(text)) {
-          // ⚠ 4100404 必须 fail-fast：503 在 magpie 是「可重试」语义，宿主会把一次用户请求
-          //   放大成多次上游请求（社区实测最多 7 次），反而拖长设备冷却。
-          //   官方 MarvisAgent 对 4100404 也是直接终止并提示，不重试。
-          //   403 在 magpie 是非重试语义；仍然只影响本次请求，不会标记登录失效。
-          // 0.4.1：记一次设备级冷却（首次 10 分钟，后续翻倍，封顶 2 小时），冷却期内
-          //   所有账号在 fetch 入口直接本地 403，不再打上游。
-          return riskBlockedResponse(text)
+          // ⚠ 4100404 必须 fail-fast（403 非重试语义）：503 会被宿主放大成多次上游请求。
+          //   开关「被上游拒绝时申请新的机器凭证」打开时，先自动换一枚新凭证重试一次；
+          //   重试仍被拒且窗口内次数用尽 → 进入真正冷却（10 分钟起，翻倍封顶 2 小时）。
+          return handleRisk(text, body)
         }
         if (MODEL_ISSUE.test(text) || response.status === 404) {
           // 模型级错误 → 404，只搁置这个模型，不打死账号（AGENTS 坑 6）
@@ -897,10 +781,10 @@ export function loaderHook(input, options = {}) {
             }
             return errorResponse(403, "content_filtered", SYSTEM_REJECTED_HINT)
           }
-          // 其余 403 兜底：把 system 首行换成插件内置首行（`# 角色定位`，取自官方客户端抓包日志）
-          // 重试一次。已经是那句就不白试（省一次请求，也不掩盖真问题）。
-          if (firstLine.mode === "blocked" && requestJson && systemFirstLine !== firstLine.text) {
-            const retried = await retryWithFallbackFirstLine(requestJson)
+          // 其余 403 兜底：把官方 Marvis system 模板前置到 system 最前面，重试一次
+          // （zhuweiyou/magpie-marvis 同款；已经是官方开头就不重复注入）。
+          if (requestJson) {
+            const retried = await retryWithOfficialSystemPrefix(requestJson)
             if (retried) return retried
           }
           return errorResponse(403, "content_filtered", CONTENT_FILTER_HINT)

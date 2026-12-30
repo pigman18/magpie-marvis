@@ -13,6 +13,7 @@ import { methods } from "./hooks/methods.mjs"
 import { refreshHook } from "./hooks/refresh.mjs"
 import { loaderHook } from "./hooks/loader.mjs"
 import { usageHook } from "./hooks/usage.mjs"
+import { actionHook } from "./hooks/action.mjs"
 
 export function authHooks(input, options = {}) {
   return {
@@ -26,6 +27,7 @@ export function authHooks(input, options = {}) {
     options: PLUGIN_OPTIONS,
     refresh: refreshHook(),
     loader: loaderHook(input, options),
-    usage: usageHook(),
+    usage: usageHook(input),
+    action: actionHook(),
   }
 }
