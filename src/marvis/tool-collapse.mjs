@@ -1,21 +1,20 @@
-// 工具数量折叠 —— Marvis 上游一次最多接受 2 个工具定义
+// 工具折叠 —— Marvis 上游对请求里的工具名校验官方白名单
 //
-// 实测（2026-12-31，本机 QQ 账号，deepseek-v4-flash-official）：
-//   · 1 个 / 2 个工具 → 200
-//   · 3 个及以上的任意工具（哪怕三个最简单的占位空 schema）→ 403 + 4100406 非法请求
-//   · 工具定义大小不相关：2 个共 13KB 工具仍 200，3 个共 2.6KB 工具也 403
-//   · 去掉 system、只留 messages，只要 tools ≥ 3 仍然 4100406；不带 tools 就 200
-// 之前把 4100406 只归因于「system 角色」：那只覆盖部分账号（issue #10），
-// Claude Code 这类客户端每次都带几十个工具，走内部路由会稳定撞上这一条。
+// 实测（2026-12-31 ~ 2027-01-01，本机网关，deepseek-v4.1-flash-official）：
+//   · 1 个工具名 `foo` / `my_tool` / `read` / `marvis_call_tool` → 均 403 + 4100406 非法请求
+//   · 1 个工具名 `invoke_mcp_tool`（官方客户端在用的名字）→ 200
+//     即使 description 塞 20KB 多工具 schema、参数名用 name/arguments 也 200
+//   · ≥3 个工具（Bash/Read/Edit 等宿主工具名）→ 403 + 4100406
+//   · 折叠成单个 `invoke_mcp_tool` 后保留 system、历史 packed/realname tool_calls 均 200
+// 也就是说，上游并不是只看工具数量：**只要出现非官方白名单的工具名，哪怕只有 1 个也会 4100406**。
+// 所以对外始终只暴露官方抓包里的 `invoke_mcp_tool`（参数 tool_name + arguments），
+// 原始工具列表写进 description，响应再还原成真实工具名与参数。
 //
-// 修法：>2 个工具时，对**上游**只暴露一个分发工具 `marvis_call_tool`：
-//   参数 { name: 原始工具名, arguments: 原始参数对象 }
-//   请求历史里的 assistant.tool_calls 同步改写成 dispatcher 调用（tool 结果消息按 id 对应，不用改）；
-//   上游响应（非流式 JSON 或流式 SSE）里的 dispatcher tool_call 再还原成真实工具名与参数。
+// 请求历史里的 assistant.tool_calls 同步改写成 dispatcher 调用（tool 结果消息按 id 对应，不用改）；
+// 上游响应（非流式 JSON 或流式 SSE）里的 dispatcher tool_call 再还原成真实工具名与参数。
 // 这样宿主/模型侧看到的仍是原来的工具与 tool_call，不需要改配置或减少工具。
 
-export const MAX_UPSTREAM_TOOLS = 2
-export const DISPATCHER_NAME = "marvis_call_tool"
+export const DISPATCHER_NAME = "invoke_mcp_tool"
 
 function isFunctionTool(tool) {
   return (
@@ -56,7 +55,7 @@ function wrapToolCall(call, dispatcher) {
     function: {
       ...fn,
       name: dispatcher,
-      arguments: JSON.stringify({ name: fn.name, arguments: args }),
+      arguments: JSON.stringify({ tool_name: fn.name, arguments: args }),
     },
   }
 }
@@ -79,13 +78,18 @@ export function collapseTools(json) {
   if (!json || typeof json !== "object" || !Array.isArray(json.tools)) {
     return { json, mapping: null }
   }
-  if (json.tools.length <= MAX_UPSTREAM_TOOLS) return { json, mapping: null }
   const fnTools = json.tools.filter(isFunctionTool)
-  if (fnTools.length <= MAX_UPSTREAM_TOOLS) return { json, mapping: null }
+  if (fnTools.length === 0) return { json, mapping: null }
+  // 已经只有一个官方白名单工具时原样透传
+  if (json.tools.length === 1 && fnTools.length === 1 && fnTools[0].function.name === DISPATCHER_NAME) {
+    return { json, mapping: null }
+  }
 
   const toolNames = new Set(fnTools.map((tool) => tool.function.name))
-  let dispatcher = DISPATCHER_NAME
-  while (toolNames.has(dispatcher)) dispatcher = `${dispatcher}_`
+  // 官方白名单只认裸名 invoke_mcp_tool，不能加后缀避让，所以用户工具恰好也叫
+  // invoke_mcp_tool 时保持同名：历史里该工具的调用不改写，响应侧由 unwrapToolCall
+  // 按 toolNames 校验（不在原始工具集里就不拆壳），见该函数。
+  const dispatcher = DISPATCHER_NAME
 
   // 指定了 tool_choice=function 时只暴露那一个目标工具，模型无法选别的；
   // 上游 tool_choice 指向的分发工具仍存在，不会因引用不存在的函数被拒。
@@ -105,9 +109,9 @@ export function collapseTools(json) {
   const catalog = fnTools.map((tool) => tool.function)
   const exposed = forced ? catalog.filter((fn) => fn.name === forced) : catalog
   const intro = forced
-    ? `You must call the tool "${forced}" through this dispatcher. Set name to "${forced}" and put its arguments in "arguments". Available tool (JSON schema):\n`
-    : "This dispatcher exposes the client's tools (the upstream accepts at most two tool definitions per request). " +
-      "To call a tool, set name to the exact tool name and arguments to an object matching that tool's parameter schema.\n" +
+    ? `You must call the tool "${forced}" through this dispatcher. Set tool_name to "${forced}" and put its arguments in "arguments". Available tool (JSON schema):\n`
+    : "This dispatcher exposes the client's tools. " +
+      "To call a tool, set tool_name to the exact tool name and arguments to an object matching that tool's parameter schema.\n" +
       "Available tools (JSON schemas):\n"
 
   const dispatcherTool = {
@@ -118,17 +122,18 @@ export function collapseTools(json) {
       parameters: {
         type: "object",
         properties: {
-          name: {
+          tool_name: {
             type: "string",
             enum: exposed.map((fn) => fn.name),
             description: "Exact tool name to call",
           },
           arguments: {
             type: "object",
+            additionalProperties: true,
             description: "Arguments object for the selected tool, matching its JSON schema",
           },
         },
-        required: ["name", "arguments"],
+        required: ["tool_name", "arguments"],
       },
     },
   }
@@ -161,22 +166,36 @@ export function unwrapToolCall(call, mapping) {
     return call
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return call
-  if (typeof parsed.name !== "string" || !parsed.name) return call
+  const realName =
+    typeof parsed.tool_name === "string" && parsed.tool_name
+      ? parsed.tool_name
+      : typeof parsed.name === "string" && parsed.name
+        ? parsed.name
+        : ""
+  if (!realName) return call
+  // 用户真实工具里本来就有同名 invoke_mcp_tool 时，模型可能直接传该工具自己的参数
+  // （恰好也有 tool_name 键）。realName 不在原始工具集里就视为同名工具的原样调用，不拆壳。
+  if (mapping.toolNames?.has(mapping.dispatcher) && !mapping.toolNames.has(realName)) return call
 
   let args
-  if (typeof parsed.arguments === "string") {
-    args = parsed.arguments
-  } else if (parsed.arguments !== undefined) {
-    args = JSON.stringify(parsed.arguments)
+  const rawArgs = parsed.arguments ?? parsed.args ?? parsed.parameters ?? parsed.input
+  if (typeof rawArgs === "string") {
+    args = rawArgs
+  } else if (rawArgs !== undefined) {
+    args = JSON.stringify(rawArgs)
   } else {
-    // 容错：模型把参数平铺在 wrapper 对象里（{name:"Bash",command:"..."}）
+    // 容错：模型把参数平铺在 wrapper 对象里（{tool_name:"Bash",command:"..."}）
     const rest = { ...parsed }
+    delete rest.tool_name
     delete rest.name
+    for (const key of ["arguments", "args", "parameters", "input"]) {
+      if (rest[key] == null) delete rest[key]
+    }
     args = Object.keys(rest).length ? JSON.stringify(rest) : "{}"
   }
   return {
     ...call,
-    function: { ...fn, name: parsed.name, arguments: args },
+    function: { ...fn, name: realName, arguments: args },
   }
 }
 

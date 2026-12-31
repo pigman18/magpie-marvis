@@ -1,7 +1,7 @@
-// tests/tool-collapse.test.mjs —— 上游最多 2 个工具：多工具折叠为分发工具、响应还原
+// tests/tool-collapse.test.mjs —— 上游校验工具名白名单：折叠为官方 invoke_mcp_tool、响应还原
 //
-// 实测（2026-12-31）：当前账号 upstream 对任意 3 个工具返回 403 + 4100406 非法请求，
-// 2 个工具（即使 13KB）正常 200。这里全部离线 mock fetch，不碰真实上游。
+// 实测（2026-12-31 ~ 2027-01-01）：单个非官方工具名（foo/my_tool/read/marvis_call_tool）
+// 即 403 + 4100406；官方抓包名 invoke_mcp_tool 才 200。这里全部离线 mock fetch，不碰真实上游。
 
 import test, { after } from "node:test"
 import assert from "node:assert/strict"
@@ -24,7 +24,7 @@ process.env.MARVIS_COOLDOWN_FILE = join(DIR, "cooldown.json")
 after(() => rmSync(DIR, { recursive: true, force: true }))
 
 const { loaderHook } = await import("../src/hooks/loader.mjs")
-const { DISPATCHER_NAME } = await import("../src/marvis/tool-collapse.mjs")
+const { DISPATCHER_NAME, unwrapToolCall } = await import("../src/marvis/tool-collapse.mjs")
 
 const CHAT_URL = "https://yybadaccess.3g.qq.com/v1/chat/completions"
 const AUTH = Object.freeze({
@@ -145,7 +145,7 @@ test("多工具折叠：上游只收到 1 个分发工具，历史 tool_calls �
                   type: "function",
                   function: {
                     name: DISPATCHER_NAME,
-                    arguments: JSON.stringify({ name: "Bash", arguments: { command: "echo hi" } }),
+                    arguments: JSON.stringify({ tool_name: "Bash", arguments: { command: "echo hi" } }),
                   },
                 },
               ],
@@ -166,13 +166,13 @@ test("多工具折叠：上游只收到 1 个分发工具，历史 tool_calls �
     assert.match(sent.tools[0].function.description, /Bash/)
     assert.match(sent.tools[0].function.description, /Read/)
     assert.match(sent.tools[0].function.description, /Edit/)
-    assert.deepEqual(sent.tools[0].function.parameters.properties.name.enum, ["Bash", "Read", "Edit"])
+    assert.deepEqual(sent.tools[0].function.parameters.properties.tool_name.enum, ["Bash", "Read", "Edit"])
 
     const histCall = sent.messages[2].tool_calls[0]
     assert.equal(histCall.id, "call_old", "tool_call id 不变，和 tool 结果仍能对应")
     assert.equal(histCall.function.name, DISPATCHER_NAME, "历史 tool_call 也要改成分发工具")
     assert.deepEqual(JSON.parse(histCall.function.arguments), {
-      name: "Bash",
+      tool_name: "Bash",
       arguments: { command: "ls" },
     })
     assert.equal(sent.messages[3].role, "tool")
@@ -213,7 +213,7 @@ test("多工具折叠：非流式响应没有 tool_call 时原样返回文本", 
 })
 
 test("多工具折叠：流式 SSE 按片段累计 dispatcher 参数并在结束前还原", async () => {
-  const wrapperArgs = JSON.stringify({ name: "Bash", arguments: { command: "echo hi" } })
+  const wrapperArgs = JSON.stringify({ tool_name: "Bash", arguments: { command: "echo hi" } })
   const chunks = [
     { delta: { role: "assistant" }, finish_reason: null },
     { delta: { reasoning_content: "think" }, finish_reason: null },
@@ -284,7 +284,7 @@ test("多工具折叠：流式 SSE 按片段累计 dispatcher 参数并在结束
   }
 })
 
-test("≤2 个工具：原样透传，不做折叠也不改响应", async () => {
+test("只有一个非官方工具名：也要折叠成 invoke_mcp_tool（单个非白名单名上游同样 4100406）", async () => {
   const s = stubFetch(
     () =>
       new Response(
@@ -301,7 +301,14 @@ test("≤2 个工具：原样透传，不做折叠也不改响应", async () => 
                 role: "assistant",
                 content: null,
                 tool_calls: [
-                  { id: "call_2", type: "function", function: { name: "Bash", arguments: '{"command":"pwd"}' } },
+                  {
+                    id: "call_2",
+                    type: "function",
+                    function: {
+                      name: DISPATCHER_NAME,
+                      arguments: JSON.stringify({ tool_name: "Bash", arguments: { command: "pwd" } }),
+                    },
+                  },
                 ],
               },
             },
@@ -312,14 +319,57 @@ test("≤2 个工具：原样透传，不做折叠也不改响应", async () => 
   )
   try {
     const body = makeBody(false)
-    body.tools = body.tools.slice(0, 2)
+    body.tools = body.tools.slice(0, 1)
     const res = await (await loaderOf()).fetch(CHAT_URL, requestFor(body).init)
     assert.equal(res.status, 200)
     const sent = JSON.parse(s.calls[0].init.body)
-    assert.equal(sent.tools.length, 2)
-    assert.equal(sent.messages[2].tool_calls[0].function.name, "Bash")
+    assert.equal(sent.tools.length, 1)
+    assert.equal(sent.tools[0].function.name, "invoke_mcp_tool", "上游只认官方白名单工具名")
+    assert.equal(sent.messages[2].tool_calls[0].function.name, "invoke_mcp_tool")
     const out = await res.json()
     assert.equal(out.choices[0].message.tool_calls[0].function.name, "Bash")
+  } finally {
+    s.restore()
+  }
+})
+
+test("工具本来就只是单个 invoke_mcp_tool：原样透传，不折叠", async () => {
+  const native = {
+    type: "function",
+    function: {
+      name: "invoke_mcp_tool",
+      description: "official",
+      parameters: { type: "object", properties: { tool_name: { type: "string" }, arguments: { type: "object" } } },
+    },
+  }
+  const s = stubFetch(
+    () =>
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              index: 0,
+              finish_reason: "tool_calls",
+              message: {
+                role: "assistant",
+                content: null,
+                tool_calls: [{ id: "c", type: "function", function: { name: "invoke_mcp_tool", arguments: '{"x":1}' } }],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+  )
+  try {
+    const body = makeBody(false)
+    body.tools = [native]
+    body.messages = body.messages.filter((m) => !(m.role === "assistant" && m.tool_calls) && m.role !== "tool")
+    const res = await (await loaderOf()).fetch(CHAT_URL, requestFor(body).init)
+    assert.equal(res.status, 200)
+    const sent = JSON.parse(s.calls[0].init.body)
+    assert.deepEqual(sent.tools, [native])
+    assert.equal((await res.json()).choices[0].message.tool_calls[0].function.arguments, '{"x":1}')
   } finally {
     s.restore()
   }
@@ -343,7 +393,7 @@ test("tool_choice 指定具体工具：折叠后只暴露目标工具并指到�
                     type: "function",
                     function: {
                       name: DISPATCHER_NAME,
-                      arguments: JSON.stringify({ name: "Read", arguments: { file_path: "a.txt" } }),
+                      arguments: JSON.stringify({ tool_name: "Read", arguments: { file_path: "a.txt" } }),
                     },
                   },
                 ],
@@ -360,7 +410,7 @@ test("tool_choice 指定具体工具：折叠后只暴露目标工具并指到�
     assert.equal(res.status, 200)
     const sent = JSON.parse(s.calls[0].init.body)
     assert.equal(sent.tools.length, 1)
-    assert.deepEqual(sent.tools[0].function.parameters.properties.name.enum, ["Read"])
+    assert.deepEqual(sent.tools[0].function.parameters.properties.tool_name.enum, ["Read"])
     assert.deepEqual(sent.tool_choice, { type: "function", function: { name: DISPATCHER_NAME } })
     const out = await res.json()
     assert.equal(out.choices[0].message.tool_calls[0].function.name, "Read")
@@ -391,7 +441,8 @@ test("折叠后上游仍 4100406：提示里说明工具折叠与系统折叠状
     const out = await res.json()
     assert.equal(out.error.code, "content_filtered")
     assert.match(out.error.message, /4100406/)
-    assert.match(out.error.message, /超过 2 个工具/)
+    assert.match(out.error.message, /官方白名单/)
+    assert.match(out.error.message, /invoke_mcp_tool/)
     assert.match(out.error.message, /system \/ developer 折叠成 user/)
     assert.doesNotMatch(out.error.message, /身份指纹/)
   } finally {
@@ -417,7 +468,7 @@ test("非流式响应多 tool_calls 全部还原，保留 id 与顺序", async (
                     type: "function",
                     function: {
                       name: DISPATCHER_NAME,
-                      arguments: JSON.stringify({ name: "Bash", arguments: { command: "echo 1" } }),
+                      arguments: JSON.stringify({ tool_name: "Bash", arguments: { command: "echo 1" } }),
                     },
                   },
                   {
@@ -425,7 +476,7 @@ test("非流式响应多 tool_calls 全部还原，保留 id 与顺序", async (
                     type: "function",
                     function: {
                       name: DISPATCHER_NAME,
-                      arguments: JSON.stringify({ name: "Read", arguments: { file_path: "b.txt" } }),
+                      arguments: JSON.stringify({ tool_name: "Read", arguments: { file_path: "b.txt" } }),
                     },
                   },
                 ],
@@ -448,5 +499,69 @@ test("非流式响应多 tool_calls 全部还原，保留 id 与顺序", async (
     ])
   } finally {
     s.restore()
+  }
+})
+
+test("unwrapToolCall 容错：平铺参数 / args 别名 / 旧格式 name / 空 arguments", () => {
+  const mapping = { dispatcher: "invoke_mcp_tool", stream: false, toolNames: new Set(["Bash", "Read"]) }
+  const wrap = (obj) => ({ id: "c", type: "function", function: { name: "invoke_mcp_tool", arguments: JSON.stringify(obj) } })
+
+  const flat = unwrapToolCall(wrap({ tool_name: "Bash", command: "ls" }), mapping)
+  assert.equal(flat.function.name, "Bash")
+  assert.deepEqual(JSON.parse(flat.function.arguments), { command: "ls" })
+
+  const alias = unwrapToolCall(wrap({ tool_name: "Read", args: { file_path: "a.txt" } }), mapping)
+  assert.equal(alias.function.name, "Read")
+  assert.deepEqual(JSON.parse(alias.function.arguments), { file_path: "a.txt" })
+
+  const legacy = unwrapToolCall(wrap({ name: "Read", arguments: { file_path: "b.txt" } }), mapping)
+  assert.equal(legacy.function.name, "Read")
+  assert.deepEqual(JSON.parse(legacy.function.arguments), { file_path: "b.txt" })
+
+  const empty = unwrapToolCall(wrap({ tool_name: "Bash", arguments: null }), mapping)
+  assert.equal(empty.function.name, "Bash")
+  assert.equal(empty.function.arguments, "{}")
+})
+
+test("用户真实工具也叫 invoke_mcp_tool：带 tool_name 的自有参数不被误拆壳", () => {
+  const mapping = { dispatcher: "invoke_mcp_tool", stream: false, toolNames: new Set(["invoke_mcp_tool", "Bash"]) }
+  const call = {
+    id: "c",
+    type: "function",
+    function: { name: "invoke_mcp_tool", arguments: JSON.stringify({ tool_name: "some-server", args: [1] }) },
+  }
+  const out = unwrapToolCall(call, mapping)
+  assert.equal(out, call, "realName 不在原始工具集里，原样返回，交给宿主的同名工具处理")
+  const packed = unwrapToolCall(
+    {
+      id: "c2",
+      type: "function",
+      function: { name: "invoke_mcp_tool", arguments: JSON.stringify({ tool_name: "invoke_mcp_tool", arguments: { tool_name: "x" } }) },
+    },
+    mapping,
+  )
+  assert.equal(packed.function.arguments, JSON.stringify({ tool_name: "x" }), "合法的工具集内调用正常拆壳")
+})
+
+test("tools 为空数组 / 全部非 function：原样透传", async () => {
+  for (const tools of [[], [{ type: "web_search" }, { type: "code_interpreter" }]]) {
+    const s = stubFetch(
+      () =>
+        new Response(
+          JSON.stringify({ choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: "ok" } }] }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    )
+    try {
+      const body = makeBody(false)
+      body.tools = tools
+      body.messages = body.messages.filter((m) => !(m.role === "assistant" && m.tool_calls) && m.role !== "tool")
+      const res = await (await loaderOf()).fetch(CHAT_URL, requestFor(body).init)
+      assert.equal(res.status, 200)
+      const sent = JSON.parse(s.calls[0].init.body)
+      assert.deepEqual(sent.tools, tools)
+    } finally {
+      s.restore()
+    }
   }
 })

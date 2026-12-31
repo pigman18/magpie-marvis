@@ -74,17 +74,18 @@ const CONTENT_FILTER_HINT =
 /**
  * 4100406（非法请求）重试仍失败时的诊断。
  * 实测至少两类触发：
- *   · 请求里超过 2 个工具定义（2026-12-31 实测，任意 3 个工具即 403；插件会先折叠成 1 个分发工具）
+ *   · 请求里出现非官方白名单的工具名（2026-12-31 ~ 2027-01-01 实测：单个 foo/my_tool/read 也 403，
+ *     官方抓包名 invoke_mcp_tool 才 200；插件已把所有工具折叠成 1 个 invoke_mcp_tool）
  *   · 部分账号不接受 system / developer 角色里的非空白文本（issue #10，折叠成 user 重试）
  * 与「首行内容过滤」分开措辞：与首行写什么无关，换首行解决不了。
  */
 function systemRejectedHint({ toolsCollapsed, systemFoldAttempted }) {
   const did = []
-  if (toolsCollapsed) did.push("把超过 2 个工具折叠成 1 个分发工具")
+  if (toolsCollapsed) did.push("把工具折叠成 1 个官方分发工具 invoke_mcp_tool")
   if (systemFoldAttempted) did.push("把 system / developer 折叠成 user 角色")
   const tried = did.length ? `插件已${did.join("并")}重试一次，仍未通过；` : "插件没有可折叠的 system / developer，未重试；"
   return (
-    "上游返回 4100406（非法请求，不是密钥或登录问题）：常见原因是请求超过 2 个工具定义，" +
+    "上游返回 4100406（非法请求，不是密钥或登录问题）：常见原因是请求里的工具名不在官方白名单，" +
     "或部分账号不接受非空白 system 角色。" +
     tried +
     "还是失败可把 system 首行与工具数量带到 https://github.com/pigman18/magpie-marvis 反馈。"
@@ -463,20 +464,26 @@ export function loaderHook(input, options = {}, deps = {}) {
           //   于是上游收到 `magpie/0.1.4342, AsyncOpenAI/Python 2.32.0` —— 既不是官方 UA，
           //   也可能被当成伪造头触发 4100404 风控）。
           const oursLower = new Set(Object.keys(headers).map((k) => k.toLowerCase()))
+          // ⚠ magpie 自己塞进来的 `x-magpie-*` 头（caller-agent / caller-name / fallback）
+          //   不能带给上游：上游按「请求头是不是官方客户端那一套」判风控，多出来的头会被拒。
+          const keepIncoming = (key) => {
+            const lower = String(key).toLowerCase()
+            return !oursLower.has(lower) && !lower.startsWith("x-magpie-")
+          }
           const merged = {}
           const incoming = init?.headers
           if (incoming && typeof incoming.forEach === "function" && !Array.isArray(incoming)) {
             // Headers 实例
             incoming.forEach((value, key) => {
-              if (!oursLower.has(String(key).toLowerCase())) merged[key] = value
+              if (keepIncoming(key)) merged[key] = value
             })
           } else if (Array.isArray(incoming)) {
             for (const [key, value] of incoming) {
-              if (!oursLower.has(String(key).toLowerCase())) merged[key] = value
+              if (keepIncoming(key)) merged[key] = value
             }
           } else {
             for (const [key, value] of Object.entries(incoming ?? {})) {
-              if (!oursLower.has(String(key).toLowerCase())) merged[key] = value
+              if (keepIncoming(key)) merged[key] = value
             }
           }
           Object.assign(merged, headers)
@@ -942,8 +949,8 @@ export function loaderHook(input, options = {}, deps = {}) {
                 }
               }
 
-              // 上游一次最多接受 2 个工具定义（实测：任意 3 个工具即 4100406 非法请求）。
-              // 超过 2 个时折叠成 1 个分发工具，并同步改写历史 tool_calls；响应再还原。
+              // 上游校验工具名白名单（实测：单个非官方名也 4100406，官方名 invoke_mcp_tool 才 200）。
+              // 把所有工具折叠成 1 个 invoke_mcp_tool，并同步改写历史 tool_calls；响应再还原。
               const collapsed = collapseTools(json)
               if (collapsed.json !== json) {
                 json = collapsed.json
@@ -1005,7 +1012,7 @@ export function loaderHook(input, options = {}, deps = {}) {
         //   而 403 + 这个组合目前只出现在内容过滤上（模型无权限是 400「无效模型id」）。
         //   宁可多给一句「到 GitHub 反馈」，也不要把人甩回宿主那句「API 密钥无效」。
         if (response.status === 403 && /非法请求|permission_error/i.test(text)) {
-          // 4100406：实测至少两类触发——>2 个工具（请求前已折叠成分发工具）、
+          // 4100406：实测至少两类触发——工具名不在官方白名单（请求前已折叠成单个 invoke_mcp_tool）、
           // 部分账号不接受 system 角色里的非空白文本（issue #10）。
           // 与首行写什么无关——换首行解决不了，所以这里走折叠 system → user 重试一次。
           if (/4100406/.test(text)) {
