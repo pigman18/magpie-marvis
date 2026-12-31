@@ -6,14 +6,15 @@
 // 而文案还说它们「已失效或未知」。
 //
 // 新策略（0.2.22）：
-//   · 只用 context.mjs 的 `isUnavailableModel` 拦**明确不可用**的模型（当前只有 `kimi-k2.5`）；
+//   · 只用 context.mjs 的 `isUnavailableModel` 拦**明确不可用**的模型（名单当前为空；
+//     历史上 `kimi-k2.5` 因 5104002 被拦，0.5.6 放开后实测上游仍 500/5104002，已从名单移除）；
 //   · 其余模型（含 TABLE 外的旧真实槽位、随手编的 ID）一律出网，由上游响应决定；
 //   · 上游 `4130001` / `无效模型id` → 模型级 404（此时 fetch 已经是 1 次：真的问过上游）；
 //   · `5104002` 是 RPC 故障，**不**做全局 404 映射；
-//   · TABLE 10 条（0.4.0 公共槽位，主槽位显示名 `auto`）不回归；`main-auto` 仍是内部槽位。
+//   · TABLE 15 条（0.5.3 的 11 条 + deepseek-v3.2 / deepseek-v4-pro-official / deepseek-v4-pro-external + 0.5.7 的 grounder-model，主槽位显示名 `auto`）不回归；`main-auto` 仍是内部槽位。
 //   · 0.4.0 起旧数字下标 0..7 不再映射，原样出网由上游决定。
-//   · denylist 判定对首尾空白 / 大小写不敏感：`"kimi-k2.5 "` / `"Kimi-K2.5"` 这类
-//     手工配置写法同样本地 404、fetch 0（`isUnavailableModel` 先 trim + toLowerCase）。
+//   · denylist 判定对首尾空白 / 大小写不敏感（名单当前为空，命中才会本地 404）；
+//     0.5.6 起 `"kimi-k2.5 "` / `"Kimi-K2.5"` 这类写法也原样出网，由上游响应决定。
 //
 // 全部离线：mock 掉 globalThis.fetch，不需要真实凭据、不碰真实上游。
 //
@@ -161,37 +162,44 @@ test("旧真实槽位 stream:true 同样出网 1 次（流式与非流式走同�
 })
 
 // ─────────────────────────────────────────────────────────────
-// ② 明确不可用名单（当前只有 kimi-k2.5）：两种 stream 都本地 404、fetch 0
+// ② 明确不可用名单当前为空（0.5.6 移除 kimi-k2.5）：不再本地 404，出网后透传上游响应
 // ─────────────────────────────────────────────────────────────
 
-test("kimi-k2.5（stream:true）→ 本地 404，fetch 0 次", async () => {
+test("kimi-k2.5（stream:true）→ 不再本地拦截，出网 1 次，上游 5104002 原样透传", async () => {
   const s = stubFetch(() => upstreamError(500, { code: 5104002, msg: "RPC error" }))
   try {
     const req = requestFor("kimi-k2.5", true)
     const res = await (await loaderOf()).fetch(req.url, req.init)
-    await assertLocalModelUnavailable(res, s.calls)
+    assert.equal(s.calls.length, 1, "名单为空时 kimi-k2.5 必须出网")
+    assert.equal(JSON.parse(s.calls[0].init.body).model, "kimi-k2.5")
+    assert.equal(res.status, 500, "上游 5104002 原样透传，不再本地 404")
+    assert.equal((await res.json()).code, 5104002)
   } finally {
     s.restore()
   }
 })
 
-test("kimi-k2.5（stream:false）→ 本地 404，fetch 0 次", async () => {
+test("kimi-k2.5（stream:false）→ 不再本地拦截，出网 1 次，上游 5104002 原样透传", async () => {
   const s = stubFetch(() => upstreamError(500, { code: 5104002, msg: "RPC error" }))
   try {
     const req = requestFor("kimi-k2.5", false)
     const res = await (await loaderOf()).fetch(req.url, req.init)
-    await assertLocalModelUnavailable(res, s.calls)
+    assert.equal(s.calls.length, 1, "名单为空时 kimi-k2.5 必须出网")
+    assert.equal(JSON.parse(s.calls[0].init.body).model, "kimi-k2.5")
+    assert.equal(res.status, 500, "上游 5104002 原样透传，不再本地 404")
+    assert.equal((await res.json()).code, 5104002)
   } finally {
     s.restore()
   }
 })
 
-test("kimi-k2.5 上游即使 200 也不出网（名单是硬的，不靠上游兜底）", async () => {
+test("kimi-k2.5 上游 200 时透传 200（名单为空，不再本地 404）", async () => {
   const s = stubFetch(() => upstreamOk("kimi-k2.5"))
   try {
     const req = requestFor("kimi-k2.5", false)
     const res = await (await loaderOf()).fetch(req.url, req.init)
-    await assertLocalModelUnavailable(res, s.calls)
+    assert.equal(s.calls.length, 1)
+    assert.equal(res.status, 200)
   } finally {
     s.restore()
   }
@@ -231,11 +239,11 @@ test("上游只说「无效模型id」没有业务码时也归入 404（fetch �
 })
 
 // ─────────────────────────────────────────────────────────────
-// ④ TABLE 10 条（0.4.0 公共槽位）全部放行；旧数字下标不再映射；main-auto 仍是内部槽位
+// ④ TABLE 15 条（0.5.3 的 11 条 + 0.5.6 补入的 3 条 + 0.5.7 的 grounder-model；0.5.8 的 hunyuan-2.0-instruct-20251111 已在 0.5.9 撤销）全部放行；旧数字下标不再映射；main-auto 仍是内部槽位
 // ─────────────────────────────────────────────────────────────
 
-test("TABLE 11 条槽位 / 显示名全部放行且出网（marvis-image 除外）；旧数字下标原样透传", async () => {
-  assert.equal(Object.keys(DISPLAY_BY_SLOT).length, 11)
+test("TABLE 15 条槽位 / 显示名全部放行且出网（marvis-image 除外）；旧数字下标原样透传", async () => {
+  assert.equal(Object.keys(DISPLAY_BY_SLOT).length, 15)
   assert.equal(DEFAULT_MODEL, "deepseek-v4.1-flash-official", "默认优先派遣 official")
   assert.equal(DISPLAY_BY_SLOT["main-auto"], "auto", "主槽位显示名为 auto")
 
@@ -280,11 +288,10 @@ test("上游 5104002 RPC 500 原样透出（不全局映射成 404）", async ()
 })
 
 // ─────────────────────────────────────────────────────────────
-// ⑥ denylist 变体：首尾空白 / 大小写也必须本地 404、fetch 0（F2）
-//    isUnavailableModel 先 trim + toLowerCase 再 canonical
+// ⑥ 名单为空：kimi-k2.5 的空白 / 大小写变体同样不再本地 404，原样出网
 // ─────────────────────────────────────────────────────────────
 
-const UNAVAILABLE_VARIANTS = [
+const KIMI_VARIANTS = [
   "kimi-k2.5 ",
   " kimi-k2.5",
   "\tkimi-k2.5\n",
@@ -293,26 +300,30 @@ const UNAVAILABLE_VARIANTS = [
   "Kimi-K2.5 ",
 ]
 
-test("kimi-k2.5 的空白 / 大小写变体（stream:true）→ 本地 404，fetch 0 次", async () => {
-  for (const model of UNAVAILABLE_VARIANTS) {
-    const s = stubFetch(() => upstreamOk(model))
+test("kimi-k2.5 的空白 / 大小写变体（stream:true）→ 不再本地拦截，出网 1 次", async () => {
+  for (const model of KIMI_VARIANTS) {
+    const s = stubFetch(() => upstreamError(500, { code: 5104002, msg: "RPC error" }))
     try {
       const req = requestFor(model, true)
       const res = await (await loaderOf()).fetch(req.url, req.init)
-      await assertLocalModelUnavailable(res, s.calls)
+      assert.equal(s.calls.length, 1, `${JSON.stringify(model)} 名单为空时必须出网`)
+      assert.equal(JSON.parse(s.calls[0].init.body).model, model, "变体原样发给上游")
+      assert.equal(res.status, 500, `${JSON.stringify(model)} 上游 5104002 原样透传`)
     } finally {
       s.restore()
     }
   }
 })
 
-test("kimi-k2.5 的空白 / 大小写变体（stream:false）→ 本地 404，fetch 0 次", async () => {
-  for (const model of UNAVAILABLE_VARIANTS) {
-    const s = stubFetch(() => upstreamError(500, { code: 5104002, msg: "RPC error" }))
+test("kimi-k2.5 的空白 / 大小写变体（stream:false）→ 不再本地拦截，出网 1 次", async () => {
+  for (const model of KIMI_VARIANTS) {
+    const s = stubFetch(() => upstreamOk(model))
     try {
       const req = requestFor(model, false)
       const res = await (await loaderOf()).fetch(req.url, req.init)
-      await assertLocalModelUnavailable(res, s.calls)
+      assert.equal(s.calls.length, 1, `${JSON.stringify(model)} 名单为空时必须出网`)
+      assert.equal(JSON.parse(s.calls[0].init.body).model, model, "变体原样发给上游")
+      assert.equal(res.status, 200, `${JSON.stringify(model)} 上游 200 原样透传`)
     } finally {
       s.restore()
     }

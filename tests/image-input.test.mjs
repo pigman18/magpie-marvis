@@ -194,12 +194,29 @@ test("loader 对无法转换的图片本地 400，聊天请求不出网", async 
   }
 })
 
-test("明确不可用模型不会先下载图片", async () => {
+test("denylist 为空：kimi-k2.5 不再在下载图片前被拦截，图片归一后照常出网", async () => {
   const calls = []
   const real = globalThis.fetch
-  globalThis.fetch = async (...args) => {
-    calls.push(args)
-    throw new Error("不应出网")
+  globalThis.fetch = async (url, init) => {
+    calls.push([String(url), init])
+    if (String(url) === PUBLIC_IP_URL) {
+      return new Response(Buffer.from(PNG, "base64"), {
+        status: 200,
+        headers: { "content-type": "image/png" },
+      })
+    }
+    if (String(url).includes("/chat/completions")) {
+      return new Response(
+        JSON.stringify({
+          id: "chatcmpl-test",
+          object: "chat.completion",
+          model: "kimi-k2.5",
+          choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      )
+    }
+    throw new Error(`unexpected fetch ${url}`)
   }
   try {
     const loader = await loaderHook()(async () => AUTH)
@@ -213,9 +230,12 @@ test("明确不可用模型不会先下载图片", async () => {
         ],
       }),
     })
-    assert.equal(response.status, 404)
-    assert.equal((await response.json()).error.code, "model_unavailable")
-    assert.equal(calls.length, 0)
+    assert.equal(response.status, 200, "kimi-k2.5 已移出 denylist，不再本地 404")
+    assert.equal(calls.length, 2, "先下载图片，再发对话请求")
+    assert.equal(calls[0][0], PUBLIC_IP_URL)
+    const chatBody = JSON.parse(calls[1][1].body)
+    assert.equal(chatBody.model, "kimi-k2.5")
+    assert.match(chatBody.messages[0].content[0].image_url.url, /^data:image\/png;base64,/)
   } finally {
     globalThis.fetch = real
   }

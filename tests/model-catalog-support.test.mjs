@@ -1,17 +1,17 @@
 // tests/model-catalog-support.test.mjs —— 0.4.0 展示目录 / 归一化回归锁
 //
 // 合并策略（不可用 denylist + 其余保留）不变：
-//   · 删 = 只有 `isUnavailableModel` 判为不可用的条目（当前只有 `kimi-k2.5`）
-//   · 留 = 其余默认表（TABLE）外条目原样保留（app-auto 等旧真实槽位上游仍可能可用）
+//   · 删 = 只有 `isUnavailableModel` 判为不可用的条目（名单当前为空；0.5.6 移除了 kimi-k2.5）
+//   · 留 = 其余默认表（TABLE）外条目原样保留（app-auto / kimi-k2.5 等旧真实槽位上游仍可能可用）
 //   · 归一 = 当前槽位名 / 当前显示名归一到真实显示名；旧数字下标与旧显示名不再映射
 //
 // 硬要求：
 //   1. Magpie 的模型键 / id / name 必须是显示名，不能是内部槽位名 `main-auto`
 //   2. `main-auto` 只允许作为上游 `apiId` / `api.id`
-//   3. denylist 条目必须被清除，不得静默改成其他模型
-//   4. 当前 10 条：auto / DeepSeek 4.1 系列（official/external/router）/
-//      DeepSeek 4 pro external / DeepSeek 4 flash / hy4 / hy4-flash /
-//      HY-Vision-2.0-instruct / qwen3-vision（不含 h20）
+//   3. denylist 当前为空：kimi-k2.5 等默认表外条目不删除、不得静默改成其他模型
+//   4. 当前 15 条：auto / DeepSeek 4.1 系列（official/external/router）/
+//      DeepSeek 4 pro（official/external）/ DeepSeek 4 flash / DeepSeek 3.2 / hy4 / hy4-flash /
+//      grounder-model / HY-Vision-2.0-instruct / qwen3-vision / marvis-image
 
 import test from "node:test"
 import assert from "node:assert/strict"
@@ -24,15 +24,19 @@ import {
   expectedServedModel,
   SERVED_BY_SLOT,
   MAIN_AUTO_ROUTES,
+  UNAVAILABLE_MODEL_IDS,
+  isUnavailableModel,
 } from "../src/context.mjs"
 import { mergeModels } from "../src/hooks/config.mjs"
 
 const defaults = staticModels()
 const defaultKeys = Object.keys(defaults).sort()
 
-// ── 1. denylist 条目清除 ─────────────────────────────────────────
+// ── 1. denylist 当前为空（0.5.6 移除 kimi-k2.5）：默认表外条目保留 ──
 
-test("mergeModels 删除 denylist 中的不可用条目 kimi-k2.5（对象形态）", () => {
+test("denylist 当前为空：UNAVAILABLE_MODEL_IDS 为空，mergeModels 保留 kimi-k2.5（对象形态）", () => {
+  assert.deepEqual([...UNAVAILABLE_MODEL_IDS], [], "denylist 当前为空")
+  assert.equal(isUnavailableModel("kimi-k2.5"), false, "kimi-k2.5 不再判为不可用")
   const user = {
     ...defaults,
     "kimi-k2.5": {
@@ -45,28 +49,29 @@ test("mergeModels 删除 denylist 中的不可用条目 kimi-k2.5（对象形态
     },
   }
   const merged = mergeModels(defaults, user)
-  assert.equal(merged["kimi-k2.5"], undefined, "失效模型 kimi-k2.5 必须被清除")
-  assert.deepEqual(
-    Object.keys(merged).filter((k) => /kimi/i.test(k)),
-    [],
-    "输出里不应残留任何 kimi 条目",
-  )
-  assert.deepEqual(Object.keys(merged).sort(), defaultKeys, "输出键集合应等于默认表")
+  assert.ok(merged["kimi-k2.5"], "kimi-k2.5 作为默认表外旧条目保留")
+  assert.equal(merged["kimi-k2.5"].id, "kimi-k2.5")
+  assert.equal(merged["kimi-k2.5"].name, "kimi-k2.5")
+  assert.equal(merged["kimi-k2.5"].apiId, "kimi-k2.5")
+  assert.equal(merged["kimi-k2.5"].limit.context, 128_000)
+  assert.deepEqual(Object.keys(merged).sort(), [...defaultKeys, "kimi-k2.5"].sort(), "输出键集合 = 默认表 + kimi-k2.5")
 })
 
-test("mergeModels 删除数组形态末尾多出来的 denylist 条目", () => {
+test("mergeModels 保留数组形态末尾的 kimi-k2.5", () => {
   const user = [...Object.values(defaults), { id: "kimi-k2.5", name: "kimi-k2.5", apiId: "kimi-k2.5" }]
   const merged = mergeModels(defaults, user)
-  assert.equal(merged["kimi-k2.5"], undefined, "数组末尾的 denylist 条目也必须被清除")
-  assert.deepEqual(Object.keys(merged).sort(), defaultKeys)
+  assert.ok(merged["kimi-k2.5"], "数组末尾的 kimi-k2.5 也保留")
+  assert.deepEqual(Object.keys(merged).sort(), [...defaultKeys, "kimi-k2.5"].sort())
 })
 
-test("denylist 条目不会被静默改写成 main-auto 或其他模型", () => {
+test("kimi-k2.5 不会被静默改写成 main-auto 或其他模型", () => {
   const user = { "kimi-k2.5": { id: "kimi-k2.5", name: "kimi-k2.5" } }
   const merged = mergeModels(defaults, user)
-  assert.equal(Object.keys(merged).includes("kimi-k2.5"), false)
+  assert.ok(merged["kimi-k2.5"], "kimi-k2.5 保留")
+  assert.equal(merged["kimi-k2.5"].id, "kimi-k2.5")
+  assert.equal(merged["kimi-k2.5"].name, "kimi-k2.5")
   assert.equal(merged["auto"].apiId, "main-auto")
-  assert.deepEqual(Object.keys(merged).sort(), defaultKeys)
+  assert.deepEqual(Object.keys(merged).sort(), [...defaultKeys, "kimi-k2.5"].sort())
 })
 
 test("denylist 之外的手工槽位保留：TABLE 是展示目录，不是可用性全集", () => {
@@ -88,18 +93,22 @@ test("denylist 之外的手工槽位保留：TABLE 是展示目录，不是可�
   assert.deepEqual(Object.keys(defaults).sort(), defaultKeys)
 })
 
-// ── 2. 当前 10 条模型表 / 显示名 / 槽位归一 ─────────────────────────
+// ── 2. 当前 15 条模型表 / 显示名 / 槽位归一 ─────────────────────────
 
-test("默认表 11 条，显示名与槽位对应正确", () => {
-  assert.equal(defaultKeys.length, 11)
+test("默认表 15 条，显示名与槽位对应正确", () => {
+  assert.equal(defaultKeys.length, 15)
   assert.deepEqual(defaultKeys, [
     "HY-Vision-2.0-instruct",
     "auto",
+    "deepseek-v3.2",
     "deepseek-v4-flash-official",
     "deepseek-v4-flash-volcengine",
+    "deepseek-v4-pro-external",
+    "deepseek-v4-pro-official",
     "deepseek-v4.1-flash-external",
     "deepseek-v4.1-flash-official",
     "deepseek-v4.1-flash-router",
+    "grounder-model",
     "hy4",
     "hy4-flash",
     "marvis-image",
@@ -207,7 +216,7 @@ test("mergeModels 不会把旧数字下标 key 归一成模型（无可用名字
 
 // ── 推理挡位 ─────────────────────────────────────────────────────
 
-test("带 reasoning 的 8 条模型声明 low/high/max 三挡；HY-Vision / qwen3-vision 不声明", () => {
+test("带 reasoning 的 10 条模型声明 low/high/max 三挡；HY-Vision / qwen3-vision / deepseek-v3.2 / grounder-model 不声明", () => {
   const withVariants = [
     "auto",
     "deepseek-v4-flash-official",
@@ -217,6 +226,8 @@ test("带 reasoning 的 8 条模型声明 low/high/max 三挡；HY-Vision / qwen
     "deepseek-v4-flash-volcengine",
     "hy4",
     "hy4-flash",
+    "deepseek-v4-pro-official",
+    "deepseek-v4-pro-external",
   ]
   for (const name of withVariants) {
     const model = defaults[name]
@@ -231,13 +242,13 @@ test("带 reasoning 的 8 条模型声明 low/high/max 三挡；HY-Vision / qwen
       `${name} 在 provider.models 也要带 variants`,
     )
   }
-  for (const name of ["HY-Vision-2.0-instruct", "qwen3-vision"]) {
+  for (const name of ["HY-Vision-2.0-instruct", "qwen3-vision", "deepseek-v3.2", "grounder-model"]) {
     assert.equal(defaults[name].variants, undefined)
     assert.equal(providerModels()[name].variants, undefined)
   }
 })
 
-test("能力表：7 个 vision+tools+reasoning；volcengine 纯文本；HY-Vision 仅 vision；qwen3-vision vision+tools 无 reasoning", () => {
+test("能力表：9 个 vision+tools+reasoning；volcengine 无 vision；HY-Vision 仅 vision；qwen3-vision vision+tools 无 reasoning；deepseek-v3.2 / grounder-model 纯文本", () => {
   for (const name of [
     "auto",
     "deepseek-v4-flash-official",
@@ -246,6 +257,8 @@ test("能力表：7 个 vision+tools+reasoning；volcengine 纯文本；HY-Visio
     "deepseek-v4.1-flash-router",
     "hy4",
     "hy4-flash",
+    "deepseek-v4-pro-official",
+    "deepseek-v4-pro-external",
   ]) {
     assert.equal(defaults[name].attachment, true, `${name} vision`)
     assert.equal(defaults[name].tool_call, true, `${name} tools`)
@@ -263,6 +276,14 @@ test("能力表：7 个 vision+tools+reasoning；volcengine 纯文本；HY-Visio
   assert.equal(qwen.attachment, true)
   assert.equal(qwen.tool_call, true)
   assert.equal(qwen.reasoning, false)
+  const v32 = defaults["deepseek-v3.2"]
+  assert.equal(v32.attachment, false)
+  assert.equal(v32.tool_call, false)
+  assert.equal(v32.reasoning, false)
+  const grounder = defaults["grounder-model"]
+  assert.equal(grounder.attachment, false)
+  assert.equal(grounder.tool_call, false)
+  assert.equal(grounder.reasoning, false)
 })
 
 // ── 5. 探针的「应该服务哪个上游模型」 ─────────────────────────────

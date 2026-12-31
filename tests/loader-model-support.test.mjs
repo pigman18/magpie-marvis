@@ -1,11 +1,10 @@
 // tests/loader-model-support.test.mjs —— 模型不可用名单闸（只拦明确不可用的模型）
 //
 // 事故现场：手工配置或陈旧路由里写着 `marvis/kimi-k2.5`（上游稳定 5104002 RPC 500）——
-// 这不是 401/403/404，宿主把它当**可重试的上游故障**，同一个请求连打 8 次才放弃，
-// 用户看到的是「卡很久然后 500」。
+// 历史上曾用本地 denylist 拦它；0.5.6 移除 kimi-k2.5 后名单当前为空，放开后实测上游仍 500/5104002。
 //
 // 闸门规则（0.2.22 起，TABLE allowlist 已废弃）：
-//   · 只有 context.mjs 的 `isUnavailableModel` 命中的模型（当前只有 `kimi-k2.5`）才本地拦。
+//   · 只有 context.mjs 的 `isUnavailableModel` 命中的模型才本地拦（名单当前为空）。
 //     TABLE 是**对外展示目录**，不是「上游可用集合」：`app-auto` / `file-auto` /
 //     `computer-auto` / `browser-auto` 等旧真实槽位上游仍然 200，必须继续出网。
 //   · 命中名单 → **本地** 404 `model_unavailable`，一次 fetch 都不发，绝不静默 fallback 到默认模型。
@@ -139,27 +138,31 @@ async function assertLocalModelUnavailable(res, calls) {
 }
 
 // ─────────────────────────────────────────────────────────────
-// ① 未知 / 已失效模型：本地 404，不出网
+// ① denylist 当前为空：kimi-k2.5 不再本地 404，出网 1 次并透传上游 5104002
 // ─────────────────────────────────────────────────────────────
 
-test("kimi-k2.5（stream:true）→ 本地 404，fetch 0 次（旧实现会出网并透出 500）", async () => {
-  // 上游对 kimi-k2.5 的真实反应：5104002 RPC 500 —— 宿主会当可重试故障，连打 8 次
+test("kimi-k2.5（stream:true）→ 不再本地拦截，出网 1 次，上游 5104002 原样透传", async () => {
+  // 上游对 kimi-k2.5 的真实反应：5104002 RPC 500（放开后实测仍如此）
   const s = stubFetch(() => upstreamError(500, { code: 5104002, msg: "RPC error" }))
   try {
     const req = requestFor("kimi-k2.5", true)
     const res = await (await loaderOf()).fetch(req.url, req.init)
-    await assertLocalModelUnavailable(res, s.calls)
+    assert.equal(s.calls.length, 1, "名单为空时 kimi-k2.5 必须出网")
+    assert.equal(res.status, 500, "上游 5104002 原样透传，不再本地 404")
+    assert.equal((await res.json()).code, 5104002)
   } finally {
     s.restore()
   }
 })
 
-test("kimi-k2.5（stream:false）→ 本地 404，fetch 0 次", async () => {
+test("kimi-k2.5（stream:false）→ 不再本地拦截，出网 1 次，上游 5104002 原样透传", async () => {
   const s = stubFetch(() => upstreamError(500, { code: 5104002, msg: "RPC error" }))
   try {
     const req = requestFor("kimi-k2.5", false)
     const res = await (await loaderOf()).fetch(req.url, req.init)
-    await assertLocalModelUnavailable(res, s.calls)
+    assert.equal(s.calls.length, 1, "名单为空时 kimi-k2.5 必须出网")
+    assert.equal(res.status, 500, "上游 5104002 原样透传，不再本地 404")
+    assert.equal((await res.json()).code, 5104002)
   } finally {
     s.restore()
   }
@@ -227,8 +230,8 @@ test("内部槽位 main-auto 本身仍被接受（兼容旧配置），但显示
   }
 })
 
-test("TABLE 里 11 条槽位 / 显示名全部放行（marvis-image 除外；当前正常的模型不许被闸掉）", async () => {
-  assert.equal(Object.keys(DISPLAY_BY_SLOT).length, 11)
+test("TABLE 里 15 条槽位 / 显示名全部放行（marvis-image 除外；当前正常的模型不许被闸掉）", async () => {
+  assert.equal(Object.keys(DISPLAY_BY_SLOT).length, 15)
 
   const cases = []
   for (const [slot, display] of Object.entries(DISPLAY_BY_SLOT)) {

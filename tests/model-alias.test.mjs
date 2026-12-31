@@ -1,7 +1,7 @@
 // tests/model-alias.test.mjs —— 0.4.0 模型 ID 归一（显示名 ↔ 槽位，不再有旧别名）
 //
 // 旧 numeric 下标 `"0"…"7"` 与旧显示名别名已按 0.4.0 删除：
-// 只认当前 10 条公共槽位的槽位名与显示名，未知 ID 原样返回。
+// 只认当前 15 条（14 对话 + marvis-image）槽位的槽位名与显示名，未知 ID 原样返回。
 
 import test from "node:test"
 import assert from "node:assert/strict"
@@ -34,7 +34,7 @@ test("槽位 → 显示名映射", () => {
   assert.equal(displayModelId("venus-vision-llm"), "qwen3-vision")
   assert.equal(displayModelId("hy4"), "hy4")
   assert.equal(displayModelId("unknown"), "unknown")
-  assert.equal(Object.keys(DISPLAY_BY_SLOT).length, 11)
+  assert.equal(Object.keys(DISPLAY_BY_SLOT).length, 15)
 })
 
 test("loader 确实调用了归一函数（显示名必须归一成槽位）", () => {

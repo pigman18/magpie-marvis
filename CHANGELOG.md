@@ -3,6 +3,59 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 每个版本一节，一条一行。
 
+## 0.5.9 — 2026-12-31
+
+**得益于机器凭证可随时重新申请、不再顾忌风控，探测并放开了一批此前存疑的模型槽位**
+
+- 背景：qimei36 机器凭证支持自动生成、4100404 后自动申请新凭证（0.5.2 起），本轮据此不再保守，对之前存疑的 Marvis 模型槽位逐个实测探测（`scripts/probe-model-slots.mjs` + WSL2 magpie），放开并纳入确认可用的槽位。
+- 模型表最终 15 条（14 对话 + `marvis-image`）：在 0.5.3 的 10 个对话槽位基础上，新增 `deepseek-v3.2`（能力未实测，保守只声明纯文本）、`deepseek-v4-pro-official`、`deepseek-v4-pro-external`（能力沿用 0.5.0 表）、`grounder-model`（能力未实测，保守只声明纯文本）。
+- 移除 `kimi-k2.5` 本地拦截（`UNAVAILABLE_MODEL_IDS` 清空；放开后实测上游仍 500 / 5104002，交给上游响应）。
+- 撤销 `hunyuan-2.0-instruct-20251111` 的纳入（不作为对外模型槽位）。
+- 新增 `scripts/probe-model-slots.mjs`（槽位批量探测）与 `docs/research/marvis-slot-fingerprints.md`（31 个对话槽位指纹与实际模型对比，含「已启用」列）。
+
+## 0.5.8 — 2026-12-31
+
+**纳入 hunyuan-2.0-instruct-20251111（模型表 16 条）**
+
+- 新增槽位 `hunyuan-2.0-instruct-20251111`（前 4 位指纹 0/0/0/0 组唯一槽位，实际 served=自身；能力沿用 2api 表声明），模型表共 16 条（15 对话 + marvis-image）。
+- `docs/research/marvis-slot-fingerprints.md` 的该行标记「已启用」，文首「已启用」列口径与 0/0/0/0 分组小节同步为 0.5.8 的 15 个对话槽位（表中共 16 条 = 15 对话 + `marvis-image`）。
+- README / registry 摘要与 `scripts/probe-model-slots.mjs` 槽位分组同步。
+
+## 0.5.7 — 2026-12-31
+
+**纳入 grounder-model（模型表 15 条）**
+
+- 新增槽位 `grounder-model`（指纹 47/58/60/57 · +9，实际 served=server:275432；能力未实测，保守只声明纯文本）；模型表共 15 条（14 对话 + marvis-image）。
+- `docs/research/marvis-slot-fingerprints.md` 的 `grounder-model` 行标记「已启用」，文首「已启用」列口径同步为 0.5.7 的 14 个对话槽位（表中共 15 条 = 14 对话 + `marvis-image`）。
+- README / registry 摘要与 `scripts/probe-model-slots.mjs` 槽位分组同步。
+
+## 0.5.6 — 2026-12-31
+
+**模型表收敛为 14 条 + 移除 kimi-k2.5 本地拦截 + 新增槽位指纹全采集文档**
+
+- 移除 `kimi-k2.5` 本地拦截：`UNAVAILABLE_MODEL_IDS` 改为空；放开后实测上游仍返回 500 / 5104002，不再由插件本地 404，交给上游响应（配置合并也不再删除它，作为默认表外旧条目保留）。
+- 模型表回到 0.5.3 的 11 条并补 3 条（`deepseek-v3.2`、`deepseek-v4-pro-official`、`deepseek-v4-pro-external`），共 14 条（13 对话 + marvis-image）；`deepseek-v3.2` 能力未实测保守只声明纯文本，`pro-official` / `pro-external` 能力沿用 0.5.0 表。
+- 新增独立全采集文档 `docs/research/marvis-slot-fingerprints.md`：31 个对话槽位指纹与实际模型对比，含「已启用」列（对应本版模型表）。
+- README / registry 摘要与 `scripts/probe-model-slots.mjs` 槽位分组同步。
+
+## 0.5.5 — 2026-12-31
+
+**二轮全网来源补入 10 个槽位（模型表 32 条）**
+
+- 新增 4 个模型槽位：`deepseek-v4.1-flash-h20`、`hy4-preview`（按同家族声明 reasoning/tools/vision + 三挡 efforts）、`deepseek-v3.2`（能力未实测，只声明纯文本）、`ark_deepseek-v4-flash-ga-260731`（按 `deepseek-v4-flash-volcengine` 声明 reasoning/tools + 三挡 efforts）。
+- 新增 6 个上游内部组件槽位：`qwen-finetune-Dpo-router-1112`、`memory-episode-rewrite`、`qwen-memory-compression-int8`、`grounder-model`、`observation-compress-model`、`record-model`；能力未实测，保守只声明纯文本。
+- 以上 10 个槽位 2026-12-31 在 WSL2 magpie 实测 HTTP 200；来源：yy158358/Marvis-proxy-public Issue #3 与 v0.3.7 槽位表、Zhengyuuuui/marvis2api、MiraiHub PR #207。
+- 模型表共 32 条（31 对话 + marvis-image）；README / registry 摘要与 `scripts/probe-model-slots.mjs` 槽位分组同步。
+
+## 0.5.4 — 2026-12-31
+
+**补回 Marvis 模型槽位（模型表 22 条）**
+
+- 补回 0.5.1 精简掉的 7 个槽位：`deepseek-v4-pro-official`、`deepseek-v4-pro-external`、`hy3-preview-agent-real`、`file-auto`、`computer-auto`、`browser-auto`、`app-auto`；能力声明沿用 0.5.0 模型表。
+- 新增 4 个历史槽位：`hy3`、`hy3-preview-agent`、`hunyuan-2.0-instruct-20251111`（沿用 2api 表）、`qwen-finetune-Dpo-1020`（能力未实测，保守只声明纯文本）。
+- 以上 11 个槽位 2026-12-31 在 WSL2 magpie 网关实测 HTTP 200；模型表共 22 条（21 对话 + marvis-image），新增探测脚本 `scripts/probe-model-slots.mjs`。
+- README / registry 摘要同步模型列表。
+
 ## 0.5.3 — 2026-12-30
 
 **qimei 设备预设扩充到 32 个商用台式机机型**

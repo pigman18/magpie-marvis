@@ -7,15 +7,15 @@
 //
 // 新规则（不可用 denylist + 其余保留）—— 不是「所有未知都无脑保留」：
 //   · 只有 `isUnavailableModel`（context.mjs）明确判为不可用的条目被删除
-//     （当前只有 `kimi-k2.5`）
+//     （名单当前为空；历史上 `kimi-k2.5` 因 5104002 被拦，0.5.6 放开后实测上游仍 500/5104002，已移除）
 //   · 候选值先 **trim** 再归一：手工配置里常见的 `"main-auto "` / `" kimi-k2.5"` 不能
-//     因为首尾空白绕过归一或绕过 denylist；`isUnavailableModel` 对大小写不敏感
+//     因为首尾空白绕过归一；`isUnavailableModel` 对大小写不敏感
 //   · 合并必须**幂等**：`mergeModels(defaults, mergeModels(defaults, user))` 与原结果一致
 //     （否则第二次合并会把第一次留下的 `main-auto` 键再归一一次，用户看到模型漂移）
 //   · 其余 defaults 外条目**原样保留**：键 / id / name 不改写成别的模型
 //   · 能归一到 defaults 的（当前槽位名 `main-auto` / 当前显示名）仍归一成显示名，
 //     apiId 保留上游槽位名；旧数字下标与旧显示名在 0.4.0 已删除，不再映射
-//   · `staticModels()` / `providerModels()` 对外仍只有 10 个显示模型，
+//   · `staticModels()` / `providerModels()` 对外仍只有 15 个显示模型，
 //     内部槽位名 `main-auto` 不得出现在 key / id / name
 //   · 用户改过的字段优先，插件只补缺
 
@@ -63,7 +63,7 @@ test("对象形态：app-auto 保留，且键 / id / name 不被改名成其他�
   assert.equal(merged["app-auto"].limit.context, 1_000_000, "用户字段原样保留")
 })
 
-test("对象形态：默认表外的额外槽位都在，默认 11 条一条不少", () => {
+test("对象形态：默认表外的额外槽位都在，默认 15 条一条不少", () => {
   const user = Object.fromEntries(LEGACY_REAL_SLOTS.map((s) => [s, legacyModel(s)]))
   const merged = mergeModels(defaults, user)
 
@@ -98,33 +98,35 @@ test("数组形态：末尾的额外槽位保留，不被丢弃", () => {
   )
 })
 
-// ── 3. 不可用 denylist 仍然生效 ───────────────────────────────────
+// ── 3. 不可用 denylist 当前为空（0.5.6 移除 kimi-k2.5）──────────────
 
-test("denylist：对象形态的 kimi-k2.5 仍被删除", () => {
-  assert.deepEqual([...UNAVAILABLE_MODEL_IDS], ["kimi-k2.5"], "denylist 当前只有 kimi-k2.5")
+test("denylist 当前为空：UNAVAILABLE_MODEL_IDS 为空，isUnavailableModel(\"kimi-k2.5\") 为 false", () => {
+  assert.deepEqual([...UNAVAILABLE_MODEL_IDS], [], "denylist 当前为空")
+  assert.equal(isUnavailableModel("kimi-k2.5"), false, "kimi-k2.5 已移出 denylist")
+  assert.equal(isUnavailableModel("Kimi-K2.5 "), false, "大小写 / 空白变体同样不拦")
+})
+
+test("mergeModels 不再删除 kimi-k2.5（对象形态）：作为默认表外旧条目原样保留", () => {
   const user = { ...defaults, "kimi-k2.5": legacyModel("kimi-k2.5", 128_000) }
   const merged = mergeModels(defaults, user)
 
-  assert.equal(merged["kimi-k2.5"], undefined, "不可用模型必须被删除")
-  assert.deepEqual(Object.keys(merged).filter((k) => /kimi/i.test(k)), [], "不得残留任何 kimi 条目")
-  assert.deepEqual(Object.keys(merged).sort(), defaultKeys)
+  assert.ok(merged["kimi-k2.5"], "kimi-k2.5 不再被 denylist 删除")
+  assert.equal(merged["kimi-k2.5"].id, "kimi-k2.5")
+  assert.equal(merged["kimi-k2.5"].name, "kimi-k2.5")
+  assert.equal(merged["kimi-k2.5"].apiId, "kimi-k2.5")
+  assert.equal(merged["kimi-k2.5"].limit.context, 128_000)
+  assert.deepEqual(Object.keys(merged).sort(), [...defaultKeys, "kimi-k2.5"].sort())
 })
 
-test("denylist：数组形态的 kimi-k2.5 仍被删除", () => {
+test("mergeModels 不再删除 kimi-k2.5（数组形态）：末尾条目保留", () => {
   const user = [...Object.values(defaults), legacyModel("kimi-k2.5", 128_000)]
   const merged = mergeModels(defaults, user)
 
-  assert.equal(merged["kimi-k2.5"], undefined)
-  assert.deepEqual(Object.keys(merged).sort(), defaultKeys)
+  assert.ok(merged["kimi-k2.5"])
+  assert.deepEqual(Object.keys(merged).sort(), [...defaultKeys, "kimi-k2.5"].sort())
 })
 
-test("denylist：不可用条目不得被改写成其他模型", () => {
-  const merged = mergeModels(defaults, { "kimi-k2.5": legacyModel("kimi-k2.5") })
-  assert.equal(merged["kimi-k2.5"], undefined, "kimi 不能借别的槽位形状活下来")
-  assert.deepEqual(Object.keys(merged).sort(), defaultKeys)
-})
-
-test("denylist 与保留共存：混合输入下 kimi 走、额外槽位留", () => {
+test("kimi-k2.5 不被改写成其他模型，并与额外旧槽位一起保留", () => {
   const [a, b] = LEGACY_REAL_SLOTS
   const user = {
     ...defaults,
@@ -135,16 +137,19 @@ test("denylist 与保留共存：混合输入下 kimi 走、额外槽位留", ()
   const merged = mergeModels(defaults, user)
   assert.ok(merged[a])
   assert.ok(merged[b])
-  assert.equal(merged["kimi-k2.5"], undefined)
+  assert.ok(merged["kimi-k2.5"], "kimi-k2.5 作为默认表外条目保留")
+  assert.equal(merged["kimi-k2.5"].id, "kimi-k2.5")
+  assert.equal(merged["kimi-k2.5"].name, "kimi-k2.5")
+  assert.equal(merged["kimi-k2.5"].apiId, "kimi-k2.5")
   assert.deepEqual(
     Object.keys(merged).sort(),
-    [...defaultKeys, a, b].sort(),
+    [...defaultKeys, a, b, "kimi-k2.5"].sort(),
   )
 })
 
 // ── 4. 旧数字下标 0..7 在 0.4.0 不再映射 ─────────────────────────
 
-test("旧数字下标 0..7 不再映射：纯数字键被丢弃，默认 11 条仍补齐", () => {
+test("旧数字下标 0..7 不再映射：纯数字键被丢弃，默认 15 条仍补齐", () => {
   const list = Object.values(defaults)
   const user = Object.fromEntries(
     list.map((m, i) => [String(i), { id: String(i), name: String(i), limit: { context: 123_456 } }]),
@@ -205,11 +210,11 @@ test("mergeModels 输出里 main-auto 只允许出现在 apiId", () => {
   assert.equal(merged["auto"].apiId, "main-auto", "apiId 才允许是槽位名")
 })
 
-test("staticModels() / providerModels() 仍是 11 个真实显示模型且 main-auto 不可见", () => {
+test("staticModels() / providerModels() 仍是 15 个真实显示模型且 main-auto 不可见", () => {
   const statics = staticModels()
   const providers = providerModels()
-  assert.equal(Object.keys(statics).length, 11, "对外静态目录是 11 条")
-  assert.equal(Object.keys(providers).length, 11, "provider 模型目录是 11 条")
+  assert.equal(Object.keys(statics).length, 15, "对外静态目录是 15 条")
+  assert.equal(Object.keys(providers).length, 15, "provider 模型目录是 15 条")
   assert.deepEqual(Object.keys(statics).sort(), defaultKeys)
 
   for (const [key, model] of [...Object.entries(statics), ...Object.entries(providers)]) {
@@ -304,7 +309,7 @@ test("二次合并幂等：带空白的主观配置不会在第二次合并里�
   assert.equal(once["main-auto "], undefined, "一次合并后就不能残留带空白的键")
   assert.ok(once["auto"], "main-auto 的空白变体必须已经归一到显示名 auto")
   assert.ok(once["app-auto"], "app-auto 的空白变体按 trim 后的键保留")
-  assert.equal(once["kimi-k2.5"], undefined, "denylist 的空白变体一次合并就删掉")
+  assert.ok(once["kimi-k2.5"], "kimi-k2.5 的空白变体按 trim 后的键保留（名单为空，不再删除）")
 
   const twice = mergeModels(defaults, once)
   assert.deepEqual(twice, once, "第二次合并必须与第一次完全一致（不许键 / id / name 漂移）")
@@ -313,9 +318,9 @@ test("二次合并幂等：带空白的主观配置不会在第二次合并里�
   assert.deepEqual(thrice, twice, "第三次合并同样稳定")
 })
 
-// ── 8. denylist 对空白 / 大小写不敏感（F2）──────────────────────
+// ── 8. denylist 当前为空：空白 / 大小写变体都不再拦（F2）──────────
 
-test("isUnavailableModel 对首尾空白 / 大小写不敏感，且不误伤旧槽位", () => {
+test("isUnavailableModel：名单为空时任何模型都不判为不可用（含 kimi-k2.5 变体与旧槽位）", () => {
   const variants = [
     "kimi-k2.5 ",
     " kimi-k2.5",
@@ -324,15 +329,12 @@ test("isUnavailableModel 对首尾空白 / 大小写不敏感，且不误伤旧�
     "KIMI-K2.5",
     "Kimi-K2.5 ",
   ]
-  for (const model of variants) {
-    assert.equal(isUnavailableModel(model), true, `${JSON.stringify(model)} 必须判为不可用`)
-  }
-  for (const model of ["", "app-auto", "file-auto", "main-auto", "auto", "deepseek-v4.1-flash-external", "HY-Vision-2.0-instruct", "0", "7"]) {
-    assert.equal(isUnavailableModel(model), false, `${JSON.stringify(model)} 不能被误判为不可用`)
+  for (const model of [...variants, "", "app-auto", "file-auto", "main-auto", "auto", "deepseek-v4.1-flash-external", "HY-Vision-2.0-instruct", "0", "7"]) {
+    assert.equal(isUnavailableModel(model), false, `${JSON.stringify(model)} 名单为空时不能被判为不可用`)
   }
 })
 
-test("denylist 变体（对象形态）：空白 / 大小写 kimi 全部删除", () => {
+test("kimi-k2.5 变体（对象形态）：不再删除，按 trim 后的键保留", () => {
   const variants = [
     "kimi-k2.5 ",
     " kimi-k2.5",
@@ -343,24 +345,18 @@ test("denylist 变体（对象形态）：空白 / 大小写 kimi 全部删除",
   ]
   for (const key of variants) {
     const merged = mergeModels(defaults, { ...defaults, [key]: legacyModel(key) })
-    assert.deepEqual(
-      Object.keys(merged).filter((k) => /kimi/i.test(k)),
-      [],
-      `${JSON.stringify(key)} 必须被 denylist 拦下`,
-    )
-    assert.deepEqual(Object.keys(merged).sort(), defaultKeys, `${JSON.stringify(key)} 不应改变其余键`)
+    const kimiKeys = Object.keys(merged).filter((k) => /kimi/i.test(k))
+    assert.deepEqual(kimiKeys, [key.trim()], `${JSON.stringify(key)} 按 trim 后的键保留`)
+    assert.deepEqual(Object.keys(merged).sort(), [...defaultKeys, key.trim()].sort(), `${JSON.stringify(key)} 不影响其余键`)
   }
 })
 
-test("denylist 变体（数组形态）：空白 / 大小写 kimi 全部删除", () => {
+test("kimi-k2.5 变体（数组形态）：不再删除，按 trim 后的键保留", () => {
   for (const variant of ["kimi-k2.5 ", "Kimi-K2.5", "\tKIMI-K2.5\n"]) {
     const user = [...Object.values(defaults), legacyModel(variant)]
     const merged = mergeModels(defaults, user)
-    assert.deepEqual(
-      Object.keys(merged).filter((k) => /kimi/i.test(k)),
-      [],
-      `${JSON.stringify(variant)} 必须被 denylist 拦下`,
-    )
-    assert.deepEqual(Object.keys(merged).sort(), defaultKeys)
+    const kimiKeys = Object.keys(merged).filter((k) => /kimi/i.test(k))
+    assert.deepEqual(kimiKeys, [variant.trim()], `${JSON.stringify(variant)} 按 trim 后的键保留`)
+    assert.deepEqual(Object.keys(merged).sort(), [...defaultKeys, variant.trim()].sort())
   }
 })

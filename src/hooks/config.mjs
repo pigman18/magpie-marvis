@@ -18,7 +18,8 @@
 //     → 归一成真实显示名，`apiId` 保留上游槽位名；纯数字旧下标不再做别名映射
 //   · 默认表外的手工 / 旧槽位（`app-auto` / `file-auto` / `computer-auto` / `browser-auto` …）
 //     → **原样保留**，键 / id / name 都不改写成别的模型（纯数字旧下标无合法 id 才丢弃）
-//   · 只有 `isUnavailableModel` 明确判为不可用的条目（当前只有 `kimi-k2.5`）被删除
+//   · 只有 `isUnavailableModel` 明确判为不可用的条目被删除（名单当前为空；历史上 `kimi-k2.5`
+//     因 5104002 被拦，0.5.6 放开后实测上游仍 500/5104002，已从名单移除）
 //
 // 边界一句话：**不可用 denylist + 其余保留**。默认表（TABLE）是**对外展示目录**，
 // 不是上游可用性的全集 —— 旧真实槽位不在目录里，但上游仍返回 200，删掉就是误伤用户配置。
@@ -197,7 +198,7 @@ export function mergeModels(defaults, user) {
         seen.add(matched)
         continue
       }
-      // 不在展示目录里：denylist 删（如 kimi-k2.5），其余保留（如 app-auto）
+      // 不在展示目录里：denylist 命中才删（当前名单为空），其余保留（如 app-auto）
       if (isUnavailableEntry(key, um.id, um.apiId)) continue
       const id = keepableId(key, um.id, um.apiId)
       if (!id) continue
