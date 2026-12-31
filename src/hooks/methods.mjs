@@ -62,7 +62,7 @@ const CALLBACK_PATTERN = "*marvis_oauth*"
 /** `-109` 的可执行提示：参数检查没通过，最常见是缺 guid */
 const PARAM_HINT =
   "  [提示] 服务端参数检查未通过（最常见是缺设备 guid）。这不是 code 过期，" +
-  "请把这条提示反馈给插件作者；也可以改用「从本机 Marvis 导入」——装了客户端并在里面登录过就能一键导入。"
+  "请把这条提示带到 https://github.com/pigman18/magpie-marvis 反馈；也可以改用「从本机 Marvis 导入」——装了客户端并在里面登录过就能一键导入。"
 
 /** 拦截没生效（浏览器自己把回调请求发了出去）时的追加提示 */
 const NOT_INTERCEPTED_HINT =

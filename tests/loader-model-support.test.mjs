@@ -358,7 +358,7 @@ test("system prompt 命中 DSH 标识句 + 上游 403 → 改判成可读的 con
     assert.equal(res.status, 403)
     const out = await res.json()
     assert.equal(out.error.code, "content_filtered", "命中标识句时要给出能指路的错误码")
-    assert.match(out.error.message, /QQ 群 451129479/, "要给出拿修复方法的入口")
+    assert.match(out.error.message, /https:\/\/github\.com\/pigman18\/magpie-marvis/, "要给出反馈入口")
     assert.match(out.error.message, /不是密钥或登录问题/, "要纠正「API 密钥无效」这个误导")
   } finally {
     s.restore()
@@ -368,7 +368,7 @@ test("system prompt 命中 DSH 标识句 + 上游 403 → 改判成可读的 con
 test("任何 403「非法请求」都给 content_filtered —— 不再按指纹判定", async () => {
   // 指纹在持续扩大（英文 → 中文 → 还没见过的写法），按指纹判定永远漏。
   // 403 + 非法请求这个组合目前只出现在内容过滤上（模型无权限是 400 无效模型id），
-  // 所以宁可多给一句「进群」，也不把人甩回宿主那句「API 密钥无效」。
+  // 所以宁可多给一句「到 GitHub 反馈」，也不把人甩回宿主那句「API 密钥无效」。
   const s = stubFetch(() => upstreamError(403, { code: 403, msg: "非法请求", type: "permission_error" }))
   try {
     const req = requestFor("deepseek-v4.1-flash-external")
@@ -376,7 +376,7 @@ test("任何 403「非法请求」都给 content_filtered —— 不再按指纹
     assert.equal(res.status, 403)
     const out = await res.json()
     assert.equal(out.error?.code, "content_filtered", "普通 system prompt + 403 非法请求也要指路")
-    assert.match(out.error.message, /QQ 群 451129479/)
+    assert.match(out.error.message, /https:\/\/github\.com\/pigman18\/magpie-marvis/)
     assert.match(out.error.message, /不是密钥或登录问题/)
   } finally {
     s.restore()

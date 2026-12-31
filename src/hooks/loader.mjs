@@ -15,8 +15,10 @@ import { prependOfficialSystem } from "../marvis/system-prefix.mjs"
 import { parseServedMeta, hasServedMeta, formatServedMeta } from "../marvis/served.mjs"
 import { modelRouteEnabled, routeModel } from "../marvis/model-route.mjs"
 import { riskCooldownRemainingMs, recordRiskBlock, clearRiskCooldown, regenCount, recordRegen, clearRegen, regenMax, REGEN_MAX } from "../marvis/cooldown.mjs"
-import { generateQimeiForUskey } from "../marvis/fingerprint.mjs"
+import { generateQimeiForUskey, qimei36Of, saveGeneratedQimei } from "../marvis/fingerprint.mjs"
+import { recordBlockedQimei, takeRecyclableQimei, removePooledQimei } from "../marvis/qimei-pool.mjs"
 import { normalizeTools } from "../marvis/tool-schema.mjs"
+import { collapseTools, rewriteResponse } from "../marvis/tool-collapse.mjs"
 import { InvalidImageError, normalizeMessages } from "../marvis/images.mjs"
 import { ImageError, generateImages } from "../marvis/image.mjs"
 
@@ -67,16 +69,27 @@ const CONTENT_FILTER_HINT =
   "上游内容过滤拦截：系统提示词首句被当成了身份指纹（不是密钥或登录问题）。" +
   "首行文本由插件内置维护（不读取用户自定义文本）；" +
   "可检查卡片上的「被上游拒绝时改写首行（403 时兜底重发）」或「每个请求都改写首行」开关。" +
-  "还是被拦就把 system 首行原样带到 QQ 群 451129479。"
+  "还是被拦就把 system 首行原样带到 https://github.com/pigman18/magpie-marvis 反馈。"
 
 /**
- * 4100406（上游不接受 system 角色里的非空白文本，issue #10）重试仍失败时的诊断。
- * 与上面的「首行内容过滤」分开措辞：4100406 与首行写什么无关，换首行解决不了。
+ * 4100406（非法请求）重试仍失败时的诊断。
+ * 实测至少两类触发：
+ *   · 请求里超过 2 个工具定义（2026-12-31 实测，任意 3 个工具即 403；插件会先折叠成 1 个分发工具）
+ *   · 部分账号不接受 system / developer 角色里的非空白文本（issue #10，折叠成 user 重试）
+ * 与「首行内容过滤」分开措辞：与首行写什么无关，换首行解决不了。
  */
-const SYSTEM_REJECTED_HINT =
-  "上游拒绝了 system 角色里的非空白内容（4100406 非法请求，不是密钥或登录问题）。" +
-  "插件已把 system / developer 折叠成 user 角色重试一次，仍未通过；" +
-  "还是失败可把 system 首行原样带到 QQ 群 451129479。"
+function systemRejectedHint({ toolsCollapsed, systemFoldAttempted }) {
+  const did = []
+  if (toolsCollapsed) did.push("把超过 2 个工具折叠成 1 个分发工具")
+  if (systemFoldAttempted) did.push("把 system / developer 折叠成 user 角色")
+  const tried = did.length ? `插件已${did.join("并")}重试一次，仍未通过；` : "插件没有可折叠的 system / developer，未重试；"
+  return (
+    "上游返回 4100406（非法请求，不是密钥或登录问题）：常见原因是请求超过 2 个工具定义，" +
+    "或部分账号不接受非空白 system 角色。" +
+    tried +
+    "还是失败可把 system 首行与工具数量带到 https://github.com/pigman18/magpie-marvis 反馈。"
+  )
+}
 
 /**
  * 构造一个错误 Response。
@@ -295,6 +308,8 @@ function credsOf(auth) {
 export function loaderHook(input, options = {}, deps = {}) {
   /** 4100404 时生成新 qimei36（测试可注入 deps.generate） */
   const generateQimei = deps.generate || generateQimeiForUskey
+  /** 并发 4100404 时同一枚旧凭证的验证 Promise（key = guid:qimei36），避免重复打同一枚 */
+  const verifyInflight = new Map()
   return async (getAuth) => {
     const initial = credsOf(await getAuth())
     if (!initial.accessToken || !initial.openid) {
@@ -394,7 +409,7 @@ export function loaderHook(input, options = {}, deps = {}) {
          * 403 兜底重试若复用上一次的 uskey，会直接撞风控（`risk_blocked`），
          * 看起来像另一个故障，排查时会被带偏。
          */
-        const callUpstream = async (payload) => {
+        const callUpstream = async (payload, opts = {}) => {
           let headers
           try {
             // uskey 必须与本次请求上下文（conv/resp/scene/model/nonce/openid）绑定。
@@ -433,6 +448,8 @@ export function loaderHook(input, options = {}, deps = {}) {
             headers = await llmHeaders(creds, {
               // 槽位名写进 busInfo.model；请求体里的 model 与此一致
               model: payloadModel,
+              // 旧凭证池验证时只让本次请求使用指定 qimei36，不提前覆盖当前缓存
+              ...(opts.qimei36 ? { qimei36: opts.qimei36 } : {}),
               ...(responseId ? { responseId } : {}),
               ...(routeMeta?.modelLevel ? { modelLevel: routeMeta.modelLevel } : {}),
               ...(routeMeta?.experimentId ? { experimentId: routeMeta.experimentId } : {}),
@@ -506,12 +523,15 @@ export function loaderHook(input, options = {}, deps = {}) {
         }
 
         /**
-         * 4100404 后：开关开、没设 MARVIS_QIMEI36、窗口内次数未用尽 → 生成新 qimei 并重试一次。
-         * 返回：{ ok:true, res } 重试成功；{ ok:false, reason, used, max } 没成功
+         * 4100404 后：开关开、没设 MARVIS_QIMEI36 时：
+         *   1. 先从旧凭证池取一枚超过 24h 最旧的凭证，用本次请求验证（不占自动申请次数）；
+         *      验证成功直接恢复为当前缓存凭证，并从池中移除；
+         *   2. 验证失败（或没有旧凭证）且窗口内次数未用尽 → 生成新 qimei 并重试一次。
+         * 返回：{ ok:true, res, recycled? } 重试成功；{ ok:false, reason, used, max } 没成功
          *   reason: exhausted（窗口内次数用尽）/ generate_failed / retry_failed / retry_error；
          * 返回 null 表示不重试（开关关 / 环境变量强制）。
          */
-        const tryRegenAndRetry = async (payload) => {
+        const tryRegenAndRetry = async (payload, riskQimei = "") => {
           if (!regenEnabled()) return null
           if (String(process.env.MARVIS_QIMEI36 ?? "").trim()) return null
           let max = REGEN_MAX
@@ -526,6 +546,166 @@ export function loaderHook(input, options = {}, deps = {}) {
           } catch {
             /* 状态读不到按 0 */
           }
+
+          // ① 旧凭证复用验证：不计入 10 分钟自动申请次数，即使次数已满也先试一次
+          const candidateMeta = (candidate) => {
+            const meta = { guid: creds.guid }
+            if (candidate.preset) meta.preset = candidate.preset
+            if (candidate.mac) meta.mac = candidate.mac
+            return meta
+          }
+          const adoptCandidate = (candidate) => {
+            try {
+              removePooledQimei(candidate.qimei36, creds.guid)
+            } catch {
+              /* 池写失败不影响使用 */
+            }
+            try {
+              const meta = {}
+              if (candidate.preset) meta.preset = candidate.preset
+              if (candidate.mac) meta.mac = candidate.mac
+              saveGeneratedQimei(candidate.qimei36, meta)
+            } catch {
+              /* 写缓存失败也先返回本次成功响应 */
+            }
+            try {
+              console.warn(`[marvis-regen] 4100404 → 复用旧机器凭证验证成功`)
+            } catch {
+              /* 日志失败不影响 */
+            }
+          }
+          /** 验证响应分类：只有 4100404/风控类失败才归罪旧凭证；401/404 透传，其他不刷新 blockedAt */
+          const classifyVerify = async (res) => {
+            if (res?.ok) return { kind: "ok", res }
+            if (!res) return { kind: "network" }
+            let text = ""
+            try {
+              text = await res.clone().text()
+            } catch {
+              /* 读不出来按状态码 */
+            }
+            if (RISK_BLOCK.test(text)) return { kind: "risk", text, status: res.status }
+            if (AUTH_EXPIRED.test(text) || res.status === 401) return { kind: "auth", text, status: res.status }
+            if (MODEL_ISSUE.test(text) || res.status === 404) return { kind: "model", text, status: res.status }
+            return { kind: "other", text, status: res.status }
+          }
+          let candidate = null
+          try {
+            candidate = takeRecyclableQimei({ exclude: riskQimei || qimei36Of(), guid: creds.guid })
+          } catch {
+            /* 池读失败就当没有旧凭证 */
+          }
+          if (candidate) {
+            const scope = String(creds.guid ?? "").trim().toLowerCase()
+            const verifyKey = `${scope}:${candidate.qimei36}`
+            const pendingVerify = verifyInflight.get(verifyKey)
+            let result = null
+            if (pendingVerify) {
+              // 并发请求已在验证同一枚旧凭证：等它的结论，失败时不再重复打这枚旧凭证
+              try {
+                result = await pendingVerify
+              } catch {
+                result = null
+              }
+              if (result?.ok) {
+                // 对方验证成功并已写缓存；本请求仍需自己的响应，直接用这枚旧凭证再发一次
+                let own = null
+                try {
+                  own = await callUpstream(payload, { qimei36: candidate.qimei36 })
+                } catch {
+                  /* 网络异常继续申请新凭证 */
+                }
+                const ownClass = await classifyVerify(own)
+                if (ownClass.kind === "ok") {
+                  return { ok: true, res: ownClass.res, qimei: candidate.qimei36, recycled: true, used, max }
+                }
+                if (ownClass.kind === "risk") {
+                  try {
+                    recordBlockedQimei(candidate.qimei36, candidateMeta(candidate))
+                  } catch {
+                    /* 池写失败不拦后续 */
+                  }
+                } else if (ownClass.kind === "auth") {
+                  return { ok: false, reason: "verify_auth_expired" }
+                } else if (ownClass.kind === "model") {
+                  return {
+                    ok: false,
+                    reason: "verify_model_unavailable",
+                    verifyText: ownClass.text,
+                    status: ownClass.status,
+                  }
+                }
+              } else if (result?.reason === "verify_auth_expired") {
+                return { ok: false, reason: "verify_auth_expired" }
+              } else if (result?.reason === "verify_model_unavailable") {
+                return {
+                  ok: false,
+                  reason: "verify_model_unavailable",
+                  verifyText: result.verifyText,
+                  status: result.status,
+                }
+              }
+              // 对方验证失败（风控 / 网络 / 其他）→ 不再重复验证，直接走申请新凭证
+            } else {
+              const run = (async () => {
+                let verify = null
+                try {
+                  verify = await callUpstream(payload, { qimei36: candidate.qimei36 })
+                } catch {
+                  /* 网络异常不算凭证失效 */
+                }
+                const cls = await classifyVerify(verify)
+                if (cls.kind === "ok") {
+                  adoptCandidate(candidate)
+                  return { ok: true, res: cls.res }
+                }
+                if (cls.kind === "risk") {
+                  // 只有风控类失败才刷新 blockedAt（24h 内不再优先挑它）；网络/其他错误不记
+                  try {
+                    recordBlockedQimei(candidate.qimei36, candidateMeta(candidate))
+                  } catch {
+                    /* 池写失败不拦后续 */
+                  }
+                  return { ok: false, reason: "verify_risk" }
+                }
+                if (cls.kind === "auth") return { ok: false, reason: "verify_auth_expired" }
+                if (cls.kind === "model") {
+                  return {
+                    ok: false,
+                    reason: "verify_model_unavailable",
+                    verifyText: cls.text,
+                    status: cls.status,
+                  }
+                }
+                return { ok: false, reason: "verify_other" }
+              })()
+              verifyInflight.set(verifyKey, run)
+              try {
+                result = await run
+              } catch {
+                result = { ok: false, reason: "verify_other" }
+              } finally {
+                verifyInflight.delete(verifyKey)
+              }
+              if (result?.ok) {
+                return { ok: true, res: result.res, qimei: candidate.qimei36, recycled: true, used, max }
+              }
+              if (result?.reason === "verify_auth_expired") {
+                return { ok: false, reason: "verify_auth_expired" }
+              }
+              if (result?.reason === "verify_model_unavailable") {
+                return {
+                  ok: false,
+                  reason: "verify_model_unavailable",
+                  verifyText: result.verifyText,
+                  status: result.status,
+                }
+              }
+              // 风控 / 网络 / 其他失败 → 继续申请新凭证
+            }
+          }
+
+          // ② 申请新凭证
           if (used >= max) return { ok: false, reason: "exhausted", used, max }
           let qimei = ""
           try {
@@ -543,18 +723,39 @@ export function loaderHook(input, options = {}, deps = {}) {
           } catch {
             /* 状态写失败不拦重试 */
           }
+          // generateQimei 正常会自行写缓存；注入/异常情况下兜底确保重试用的就是新凭证
+          try {
+            if (qimei36Of() !== String(qimei).toLowerCase()) saveGeneratedQimei(qimei)
+          } catch {
+            /* 缓存写失败仍按当前上下文重试 */
+          }
           let retry
           try {
             retry = await callUpstream(payload)
           } catch (err) {
             return { ok: false, reason: "retry_error", err, used, max, qimei }
           }
-          if (retry?.ok) return { ok: true, res: retry, qimei, used, max }
+          if (retry?.ok) {
+            try {
+              removePooledQimei(qimei, creds.guid)
+            } catch {
+              /* 池写失败不影响 */
+            }
+            return { ok: true, res: retry, qimei, used, max }
+          }
           let retryText = ""
           try {
             retryText = await retry.clone().text()
           } catch {
             /* 读不出来按状态码 */
+          }
+          if (RISK_BLOCK.test(retryText)) {
+            // 新生成的凭证也被风控：同样记录进池，24h 后可再验证复用
+            try {
+              recordBlockedQimei(qimei, { guid: creds.guid })
+            } catch {
+              /* 池写失败不影响 */
+            }
           }
           return { ok: false, reason: "retry_failed", retryText, status: retry?.status, qimei, used, max }
         }
@@ -564,7 +765,21 @@ export function loaderHook(input, options = {}, deps = {}) {
          * 只有「重试成功」或「窗口内次数未用尽」不记冷却；其余一律 recordRiskBlock。
          */
         const handleRisk = async (text, payload) => {
-          const regen = await tryRegenAndRetry(payload)
+          // 每次风控都记录当前凭证与时间；之后 24h 外可被当作旧凭证验证复用
+          let currentQimei = ""
+          try {
+            currentQimei = qimei36Of()
+          } catch {
+            /* 读不到当前凭证就不记录 */
+          }
+          if (currentQimei) {
+            try {
+              recordBlockedQimei(currentQimei, { guid: creds.guid })
+            } catch {
+              /* 池写失败不影响风控处理 */
+            }
+          }
+          const regen = await tryRegenAndRetry(payload, currentQimei)
           if (regen?.ok) {
             try {
               clearRegen(creds.guid, "")
@@ -572,11 +787,24 @@ export function loaderHook(input, options = {}, deps = {}) {
               /* 忽略 */
             }
             try {
-              console.warn(`[marvis-regen] 4100404 → 已申请新机器凭证 ${regen.qimei} 并重试成功`)
+              const how = regen.recycled ? "复用旧机器凭证验证成功" : "已申请新机器凭证并重试成功"
+              console.warn(`[marvis-regen] 4100404 → ${how}`)
             } catch {
               /* 忽略 */
             }
-            return normalizeStreaming(regen.res)
+            return normalizeStreaming(await rewriteResponse(regen.res, toolMapping))
+          }
+          if (regen && regen.reason === "verify_auth_expired") {
+            return errorResponse(401, "sign_in_expired", "Marvis 登录态已过期，请重新登录。", {
+              "X-Magpie-Sign-In": "expired",
+            })
+          }
+          if (regen && regen.reason === "verify_model_unavailable") {
+            return errorResponse(
+              404,
+              "model_unavailable",
+              `该模型在当前账号不可用：${String(regen.verifyText ?? "").slice(0, 300)}`,
+            )
           }
           if (regen && regen.reason === "retry_failed" && RISK_BLOCK.test(regen.retryText ?? "")) {
             let nowUsed = regen.used
@@ -622,7 +850,7 @@ export function loaderHook(input, options = {}, deps = {}) {
           if (retryCooldownMs > 0) return cooldownLocalResponse(retryCooldownMs)
           try {
             const retry = await callUpstream(JSON.stringify(next))
-            if (retry.ok) return normalizeStreaming(retry)
+            if (retry.ok) return normalizeStreaming(await rewriteResponse(retry, toolMapping))
             let retryText = ""
             try {
               retryText = await retry.clone().text()
@@ -648,13 +876,6 @@ export function loaderHook(input, options = {}, deps = {}) {
           return retryWithJson(next)
         }
 
-        /** 4100406 兜底：把 system / developer 折叠成 user 角色，**重试一次**（issue #10 方案 2） */
-        const retryWithFoldedSystem = async (json) => {
-          const next = foldSystemToUser(json)
-          if (next === json) return null // 没有可折的 system，无从下手
-          return retryWithJson(next)
-        }
-
         // 把当前显示名（如 auto / HY-Vision-2.0-instruct）归一成上游槽位名；
         // 0.4.0 不再支持旧数字下标或旧显示名别名。
         let body = init?.body
@@ -662,6 +883,8 @@ export function loaderHook(input, options = {}, deps = {}) {
         let unavailableModel = null
         /** 解析后的请求体 —— 403 兜底重试要用它重建 body */
         let requestJson = null
+        /** 工具折叠映射（>2 个工具折叠为分发工具后，响应要还原 tool_calls） */
+        let toolMapping = null
         if (typeof body === "string") {
           let json = null
           try {
@@ -718,6 +941,15 @@ export function loaderHook(input, options = {}, deps = {}) {
                   changed = true
                 }
               }
+
+              // 上游一次最多接受 2 个工具定义（实测：任意 3 个工具即 4100406 非法请求）。
+              // 超过 2 个时折叠成 1 个分发工具，并同步改写历史 tool_calls；响应再还原。
+              const collapsed = collapseTools(json)
+              if (collapsed.json !== json) {
+                json = collapsed.json
+                toolMapping = collapsed.mapping
+                changed = true
+              }
             }
             if (changed) {
               body = JSON.stringify(json)
@@ -743,7 +975,7 @@ export function loaderHook(input, options = {}, deps = {}) {
           return errorResponse(503, "upstream_unreachable", `连不上 Marvis 网关：${err?.message ?? err}`)
         }
 
-        if (response.ok) return normalizeStreaming(response)
+        if (response.ok) return normalizeStreaming(await rewriteResponse(response, toolMapping))
 
         // —— 错误分流：只读 **错误** 的 body（成功响应绝不读，见文件头 ⚠）——
         let text = ""
@@ -771,16 +1003,26 @@ export function loaderHook(input, options = {}, deps = {}) {
         // ⚠ 403 +「非法请求」一律按内容过滤处理，**不再看是否命中已知指纹**。
         //   理由：上游的指纹在持续扩大（英文 → 中文 → 还没见过的写法），按指纹判定永远漏；
         //   而 403 + 这个组合目前只出现在内容过滤上（模型无权限是 400「无效模型id」）。
-        //   宁可多给一句「进群」，也不要把人甩回宿主那句「API 密钥无效」。
+        //   宁可多给一句「到 GitHub 反馈」，也不要把人甩回宿主那句「API 密钥无效」。
         if (response.status === 403 && /非法请求|permission_error/i.test(text)) {
-          // 4100406：上游不接受 system 角色里的非空白文本（issue #10，2026-12-29）。
-          // 与首行写什么无关——换首行改不掉「system 非空白」，所以这里走折叠 system → user 重试。
+          // 4100406：实测至少两类触发——>2 个工具（请求前已折叠成分发工具）、
+          // 部分账号不接受 system 角色里的非空白文本（issue #10）。
+          // 与首行写什么无关——换首行解决不了，所以这里走折叠 system → user 重试一次。
           if (/4100406/.test(text)) {
+            let systemFoldAttempted = false
             if (requestJson) {
-              const retried = await retryWithFoldedSystem(requestJson)
-              if (retried) return retried
+              const folded = foldSystemToUser(requestJson)
+              if (folded !== requestJson) {
+                systemFoldAttempted = true
+                const retried = await retryWithJson(folded)
+                if (retried) return retried
+              }
             }
-            return errorResponse(403, "content_filtered", SYSTEM_REJECTED_HINT)
+            return errorResponse(
+              403,
+              "content_filtered",
+              systemRejectedHint({ toolsCollapsed: Boolean(toolMapping), systemFoldAttempted }),
+            )
           }
           // 其余 403 兜底：把官方 Marvis system 模板前置到 system 最前面，重试一次
           // （zhuweiyou/magpie-marvis 同款；已经是官方开头就不重复注入）。
