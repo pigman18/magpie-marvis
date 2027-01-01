@@ -10,9 +10,10 @@
 - 根因：上游 `/v1/chat/completions` 只放行 5 个官方 Observation 压缩器 system 模板（其他 system 及任何 `tools` 字段均 403 4100406），原插件随意 system + 工具折叠路线已不可用。
 - 新入口：`system` 固定为官方 Observation 模板（web_fetch 2364 字），`user` 文本折叠原 system/工具 schema/历史 tool_calls/工具结果，末尾追加覆盖指令；`model` 仍为旧槽位。新增 `src/marvis/legacy-entry.mjs` 负责请求折叠与响应还原。
 - 工具调用：模型按提示输出 `<tool_call>{"name","arguments"}</tool_call>`（或纯 JSON），插件在非流式/流式 SSE 响应中还原为标准 OpenAI `tool_calls`，并保留 `reasoning_content` 与 `usage`。
-- 全部 14 个对话模型槽位保留（另加 marvis-image）；official / external / deepseek-v4-flash-official / hy4 / hy4-flash 使用 Observation JSON 包装提示并解包 `refined_observation`，router / pro-official / pro-external 无工具时走覆盖句前缀、带工具时走 JSON 包装，其余槽位使用直接覆盖策略。
+- 全部 14 个对话模型槽位保留（另加 marvis-image）；13 个槽位使用身份重构直接提示（把模型定位为 Observation 压缩器的下游 Agent/任务执行者，不再要求“忽略角色”，实测目标模型 reasoning 不再纠结 Observation、直接输出回答或 `<tool_call>`）；仅 hy4-flash 保留 Observation JSON 包装提示并解包 `refined_observation`。
 - `max_tokens` 保底 4096（给 reasoning 留 token），默认 8192；chat 请求不再走 4100406 system 折叠/官方模板前置重试；`official_system_always` 仅保留给非 chat 协议。
 - 图片输入保留：`image_url` 块归一后放进 user content 数组（视觉槽位实测可用）。
+- 提示词优化：身份重构提示放在对话末尾；JSON 包装策略末尾追加【输出要求】；兼容模型偶发的 `arguments:{arguments:{...}}` 嵌套参数（按工具 schema 解包）与漏掉 `</tool_call>` 的未闭合标签。
 - 测试同步更新；新增 `tests/legacy-entry.test.mjs`。
 
 

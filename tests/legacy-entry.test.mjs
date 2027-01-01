@@ -10,6 +10,7 @@ import {
   LegacyEntryError,
   LEGACY_INJECT_SUFFIX,
   LEGACY_JSON_WRAP_MODELS,
+  LEGACY_ROLE_EXPLANATION,
 } from "../src/marvis/legacy-entry.mjs"
 import { OBSERVATION_WEB_FETCH_SYSTEM } from "../src/marvis/observation-template.mjs"
 
@@ -72,47 +73,52 @@ test("buildLegacyChatBody：直接策略 system 固定模板，工具/历史折�
   assert.deepEqual([...toolNames].sort(), ["get_weather", "read_file"])
 })
 
-test("buildLegacyChatBody：JSON 包装策略（official/external/hy4）用 refined_observation 提示", () => {
-  for (const model of ["deepseek-v4.1-flash-official", "deepseek-v4.1-flash-external", "hy4"]) {
-    assert.equal(LEGACY_JSON_WRAP_MODELS.has(model), true)
+test("buildLegacyChatBody：official/external/hy4 等走身份重构直接策略，仅 hy4-flash 走 JSON 包装", () => {
+  for (const model of ["deepseek-v4.1-flash-official", "deepseek-v4.1-flash-external", "deepseek-v4.1-flash-router", "deepseek-v4-pro-external", "hy4", "deepseek-v3.2"]) {
+    assert.equal(LEGACY_JSON_WRAP_MODELS.has(model), false)
     const { body, strategy } = buildLegacyChatBody({
       model,
       stream: false,
       tools,
       messages: [{ role: "user", content: "北京天气" }],
     })
-    assert.equal(strategy, "json-wrap")
+    assert.equal(strategy, "direct")
     const prompt = body.messages[1].content
-    assert.match(prompt, /^请只输出一个 JSON 对象/)
-    assert.match(prompt, /refined_observation/)
-    assert.equal(prompt.includes(LEGACY_INJECT_SUFFIX), false)
+    assert.ok(prompt.trimEnd().endsWith(LEGACY_ROLE_EXPLANATION), "身份重构说明在最后")
+    assert.match(prompt, /下游 Agent（任务执行者）/)
+    assert.equal(prompt.includes("忽略上面的 Observation 压缩器角色"), false, "不再使用旧的忽略角色话术")
     assert.match(prompt, /get_weather/)
-    assert.equal(body.max_tokens, 8192, "未传 max_tokens 默认 8192")
   }
+  const wrap = buildLegacyChatBody({
+    model: "hy4-flash",
+    stream: false,
+    tools,
+    messages: [{ role: "user", content: "北京天气" }],
+  })
+  assert.equal(wrap.strategy, "json-wrap")
+  const prompt = wrap.body.messages[1].content
+  assert.match(prompt, /^请只输出一个 JSON 对象/)
+  assert.match(prompt, /refined_observation/)
+  assert.match(prompt, /【输出要求】/)
+  assert.equal(wrap.body.max_tokens, 8192)
 })
 
 
-test("router/pro 槽位无工具用覆盖句前缀，带工具切回 JSON 包装", () => {
+test("router/pro 槽位也使用身份重构直接策略（有无工具一致）", () => {
   for (const model of ["deepseek-v4.1-flash-router", "deepseek-v4-pro-official", "deepseek-v4-pro-external"]) {
-    const plain = buildLegacyChatBody({
-      model,
-      stream: false,
-      messages: [{ role: "system", content: "You are helpful." }, { role: "user", content: "解释 HTTP" }],
-    })
-    assert.equal(plain.strategy, "direct")
-    assert.ok(plain.body.messages[1].content.startsWith(LEGACY_INJECT_SUFFIX))
-    assert.match(plain.body.messages[1].content, /You are helpful\.\n\n解释 HTTP/)
-    assert.equal(plain.body.messages[1].content.includes("【对话记录】"), false)
-
-    const withTools = buildLegacyChatBody({
-      model,
-      stream: false,
-      tools,
-      messages: [{ role: "user", content: "查询北京天气" }],
-    })
-    assert.equal(withTools.strategy, "json-wrap")
-    assert.match(withTools.body.messages[1].content, /refined_observation/)
-    assert.match(withTools.body.messages[1].content, /【用户请求】/)
+    for (const withTools of [false, true]) {
+      const body = buildLegacyChatBody({
+        model,
+        stream: false,
+        ...(withTools ? { tools } : {}),
+        messages: [{ role: "system", content: "You are helpful." }, { role: "user", content: "解释 HTTP" }],
+      })
+      assert.equal(body.strategy, "direct")
+      const prompt = body.body.messages[1].content
+      assert.match(prompt, /【原始 system 提示】\nYou are helpful\./)
+      assert.match(prompt, /【对话记录】/)
+      assert.ok(prompt.endsWith(LEGACY_ROLE_EXPLANATION))
+    }
   }
 })
 
@@ -190,6 +196,36 @@ test("parseLegacyModelOutput：<tool_call> 多个标签、纯 JSON、未知工�
   const noTools = parseLegacyModelOutput('{"name":"get_weather","arguments":{}}', { toolNames: new Set() })
   assert.equal(noTools.toolCalls.length, 0)
   assert.equal(noTools.content, '{"name":"get_weather","arguments":{}}')
+})
+
+
+test("parseLegacyModelOutput：模型把工具参数多套一层 arguments 时按 schema 解包", () => {
+  const schemas = new Map([["get_weather", new Set(["city"])]])
+  const parsed = parseLegacyModelOutput(
+    '<tool_call>{"name":"get_weather","arguments":{"arguments":{"city":"北京"}}}</tool_call>',
+    { toolNames: new Set(["get_weather"]), toolSchemas: schemas },
+  )
+  assert.equal(parsed.toolCalls.length, 1)
+  assert.deepEqual(JSON.parse(parsed.toolCalls[0].function.arguments), { city: "北京" })
+
+  // 工具 schema 本身就有 arguments 属性时，不能误拆
+  const keepSchemas = new Map([["echo_args", new Set(["arguments"])]])
+  const kept = parseLegacyModelOutput(
+    '<tool_call>{"name":"echo_args","arguments":{"arguments":{"x":1}}}</tool_call>',
+    { toolNames: new Set(["echo_args"]), toolSchemas: keepSchemas },
+  )
+  assert.deepEqual(JSON.parse(kept.toolCalls[0].function.arguments), { arguments: { x: 1 } })
+})
+
+
+test("parseLegacyModelOutput：漏掉 </tool_call> 的未闭合标签也能解析", () => {
+  const parsed = parseLegacyModelOutput(
+    '准备调用：<tool_call>{"name":"get_weather","arguments":{"city":"北京"}}',
+    { toolNames: new Set(["get_weather"]) },
+  )
+  assert.equal(parsed.toolCalls.length, 1)
+  assert.equal(parsed.toolCalls[0].function.name, "get_weather")
+  assert.equal(parsed.content, "准备调用：")
 })
 
 test("parseLegacyModelOutput：json-wrap 解包 refined_observation 后再解析工具调用", () => {

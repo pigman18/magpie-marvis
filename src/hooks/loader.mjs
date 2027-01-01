@@ -958,6 +958,7 @@ export function loaderHook(input, options = {}, deps = {}) {
                   legacyResponseMeta = {
                     stream: legacy.stream,
                     toolNames: legacy.toolNames,
+                    toolSchemas: legacy.toolSchemas,
                     strategy: legacy.strategy,
                   }
                   body = JSON.stringify(json)

@@ -430,7 +430,7 @@ test("旧 HTTP 入口：system 固定为官方 Observation 模板，原 system/u
   }
 })
 
-test("旧 HTTP 入口：JSON 包装槽位（official）使用 refined_observation 提示并解包响应", async () => {
+test("旧 HTTP 入口：JSON 包装槽位（hy4-flash）使用 refined_observation 提示并解包响应", async () => {
   const s = stubFetch(
     () =>
       new Response(
@@ -458,7 +458,7 @@ test("旧 HTTP 入口：JSON 包装槽位（official）使用 refined_observatio
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        model: "deepseek-v4.1-flash-official",
+        model: "hy4-flash",
         stream: false,
         messages: [{ role: "user", content: "hi" }],
       }),

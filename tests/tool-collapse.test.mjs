@@ -203,14 +203,14 @@ test("纯 JSON 工具调用（无 <tool_call> 标签）也能还原", async () =
   }
 })
 
-test("JSON 包装槽位：refined_observation 里的 <tool_call> 解包并还原", async () => {
+test("JSON 包装槽位（hy4-flash）：refined_observation 里的 <tool_call> 解包并还原", async () => {
   const wrapped = JSON.stringify({
     should_compress: true,
     refined_observation: '<tool_call>{"name":"Bash","arguments":{"command":"ls"}}</tool_call>',
   })
   const s = stubFetch(() => jsonReply(wrapped))
   try {
-    const body = makeBody(false, { model: "deepseek-v4.1-flash-official" })
+    const body = makeBody(false, { model: "hy4-flash" })
     const res = await (await loaderOf()).fetch(CHAT_URL, requestFor(body).init)
     assert.equal(res.status, 200)
     const sent = JSON.parse(s.calls[0].init.body)
