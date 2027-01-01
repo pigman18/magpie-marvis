@@ -21,6 +21,8 @@ import { fileURLToPath } from "node:url"
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = join(HERE, "..")
 
+process.env.MAGPIE_MARVIS_QIMEI_FILE = process.env.MAGPIE_MARVIS_QIMEI_FILE || join(tmpdir(), `magpie-marvis-repro-qimei-${process.pid}.json`)
+process.env.MAGPIE_MARVIS_QIMEI_POOL_FILE = process.env.MAGPIE_MARVIS_QIMEI_POOL_FILE || join(tmpdir(), `magpie-marvis-repro-qimei-${process.pid}.pool.json`)
 if (!process.env.MARVIS_COOLDOWN_FILE) {
   process.env.MARVIS_COOLDOWN_FILE = join(tmpdir(), `magpie-marvis-cooldown-repro-${process.pid}.json`)
 }

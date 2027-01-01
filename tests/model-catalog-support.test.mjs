@@ -9,9 +9,9 @@
 //   1. Magpie 的模型键 / id / name 必须是显示名，不能是内部槽位名 `main-auto`
 //   2. `main-auto` 只允许作为上游 `apiId` / `api.id`
 //   3. denylist 当前为空：kimi-k2.5 等默认表外条目不删除、不得静默改成其他模型
-//   4. 当前 15 条：auto / DeepSeek 4.1 系列（official/external/router）/
-//      DeepSeek 4 pro（official/external）/ DeepSeek 4 flash / DeepSeek 3.2 / hy4 / hy4-flash /
-//      grounder-model / HY-Vision-2.0-instruct / qwen3-vision / marvis-image
+//   4. 当前 15 条（14 对话 + marvis-image）：auto / DeepSeek 4.1 系列（official/external/router）/
+//      DeepSeek 4 pro（official/external）/ DeepSeek 4 flash（official/volcengine）/ DeepSeek 3.2 /
+//      hy4 / hy4-flash / grounder-model / HY-Vision-2.0-instruct / qwen3-vision / marvis-image
 
 import test from "node:test"
 import assert from "node:assert/strict"
@@ -266,6 +266,8 @@ test("能力表：9 个 vision+tools+reasoning；volcengine 无 vision；HY-Visi
   }
   const volcengine = defaults["deepseek-v4-flash-volcengine"]
   assert.equal(volcengine.attachment, false)
+  assert.equal(volcengine.tool_call, true)
+  assert.equal(volcengine.reasoning, true)
   assert.equal(volcengine.tool_call, true)
   assert.equal(volcengine.reasoning, true)
   const hyVision = defaults["HY-Vision-2.0-instruct"]

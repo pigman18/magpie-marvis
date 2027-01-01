@@ -49,7 +49,7 @@ if (-not $Exe -or -not (Test-Path -LiteralPath $Exe)) {
     throw "Marvis.exe not found; pass -Exe <path>"
 }
 
-$stopNames = @("Marvis", "MarvisHost", "MarvisAgent", "MarvisSvr", "sandbox_launcher")
+$stopNames = @("Marvis", "MarvisHost", "MarvisAgent", "MarvisSvr", "sandbox_launcher", "MarvisEngine", "MarvisMCP", "MarvisDlSvr")
 $running = @(Get-Process -Name $stopNames -ErrorAction SilentlyContinue)
 if ($running.Count -gt 0) {
     Write-Host ("stopping Marvis processes: " + (($running | ForEach-Object { "$($_.Name)#$($_.Id)" }) -join ", "))

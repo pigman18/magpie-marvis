@@ -97,20 +97,17 @@ const DEFAULT_OUTPUT = 32_000
  * 模型表回到 15 条（14 对话 + marvis-image）。
  */
 const TABLE = [
-  // 优先派遣：deepseek-v4.1-flash-official（同时是 DEFAULT_MODEL）；其余按稳定顺序排列
+  // 2027-01-01 旧 HTTP Observation 入口：以下 14 个对话槽位均保留（不因提示策略差异删模型）。
+  // 直接覆盖策略槽位：main-auto / volcengine / v3.2 / grounder / HY-Vision / qwen3-vision；
+  // Observation JSON 包装策略槽位：official / external / router / v4-flash-official / pro-* / hy4 / hy4-flash。
   ["deepseek-v4.1-flash-official", "deepseek-v4.1-flash-official", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
   ["deepseek-v4.1-flash-external", "deepseek-v4.1-flash-external", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
-  // 2026-12-27 抓包：官方主对话 main-auto 的响应头实际为 deepseek-v4.1-flash-router，
-  // SSE body model 为 deepseek-v4.1-flash-external。router 是路由标签；能力按 V4.1 Flash 家族声明。
   ["deepseek-v4.1-flash-router", "deepseek-v4.1-flash-router", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
-  // 0.5.0 新增：移植自 zhuweiyou/magpie-marvis 的模型表（该模型思考量较大，首字可能很慢）。
   ["deepseek-v4-flash-official", "deepseek-v4-flash-official", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
   ["main-auto", "auto", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
   ["deepseek-v4-flash-volcengine", "deepseek-v4-flash-volcengine", 1_000_000, { reasoning: true, tools: true, efforts: ["low", "high", "max"] }],
   ["hy4", "hy4", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
   ["hy4-flash", "hy4-flash", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
-  // 0.5.6 补入：deepseek-v3.2 能力未实测，保守只声明纯文本；
-  // deepseek-v4-pro-official / deepseek-v4-pro-external 能力沿用 0.5.0 表；其余 0.5.3 条目保持不变。
   ["deepseek-v3.2", "deepseek-v3.2", 200_000, {}],
   ["deepseek-v4-pro-official", "deepseek-v4-pro-official", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
   ["deepseek-v4-pro-external", "deepseek-v4-pro-external", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],

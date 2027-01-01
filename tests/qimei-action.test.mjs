@@ -8,6 +8,7 @@ import { join } from "node:path"
 import { actionHook, cardActions, ACTION_GEN_QIMEI } from "../src/hooks/action.mjs"
 import { usageHook } from "../src/hooks/usage.mjs"
 import { qimei36Of, clearQimeiCache } from "../src/marvis/fingerprint.mjs"
+process.env.MAGPIE_MARVIS_QIMEI_POOL_FILE = join(tmpdir(), `magpie-marvis-test-${process.pid}.qimei.pool.json`)
 
 test("cardActions 只在 magpie.cardActions 为 true 时给出按钮", () => {
   assert.equal(cardActions(undefined), undefined)

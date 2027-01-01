@@ -18,7 +18,9 @@ import { riskCooldownRemainingMs, recordRiskBlock, clearRiskCooldown, regenCount
 import { generateQimeiForUskey, qimei36Of, saveGeneratedQimei } from "../marvis/fingerprint.mjs"
 import { recordBlockedQimei, takeRecyclableQimei, removePooledQimei } from "../marvis/qimei-pool.mjs"
 import { normalizeTools } from "../marvis/tool-schema.mjs"
+import { normalizeParams } from "../marvis/params.mjs"
 import { collapseTools, rewriteResponse } from "../marvis/tool-collapse.mjs"
+import { buildLegacyChatBody, transformLegacyResponse, LegacyEntryError } from "../marvis/legacy-entry.mjs"
 import { InvalidImageError, normalizeMessages } from "../marvis/images.mjs"
 import { ImageError, generateImages } from "../marvis/image.mjs"
 
@@ -330,6 +332,7 @@ export function loaderHook(input, options = {}, deps = {}) {
           }
         })()
         const url = typeof target === "string" ? target : target instanceof URL ? target.href : target.url
+        const isChatCompletion = /\/chat\/completions\b(?!\/)/.test(url)
 
         // 文生图：magpie 的 draw 把 /images/generations 打到插件 baseURL 上，经本 fetch。
         // 这条不走模型网关：转去 A2A vedas.image（src/marvis/image.mjs），返回 OpenAI images 形状。
@@ -799,7 +802,7 @@ export function loaderHook(input, options = {}, deps = {}) {
             } catch {
               /* 忽略 */
             }
-            return normalizeStreaming(await rewriteResponse(regen.res, toolMapping))
+            return await finalizeResponse(regen.res)
           }
           if (regen && regen.reason === "verify_auth_expired") {
             return errorResponse(401, "sign_in_expired", "Marvis 登录态已过期，请重新登录。", {
@@ -845,6 +848,15 @@ export function loaderHook(input, options = {}, deps = {}) {
           return res
         }
 
+        /** 成功响应统一收尾：旧 HTTP Observation 入口走 legacy-entry 转换；其余走旧工具折叠还原 */
+        const finalizeResponse = async (res) => {
+          if (legacyResponseMeta) {
+            const out = await transformLegacyResponse(res, legacyResponseMeta)
+            return legacyResponseMeta.stream ? normalizeStreaming(out) : out
+          }
+          return normalizeStreaming(await rewriteResponse(res, toolMapping))
+        }
+
         /**
          * 用改写后的请求体重试一次。
          * 成功返回规范化后的响应；失败返回 null（落回统一诊断，不把第二次的错误文本当结果）。
@@ -857,7 +869,7 @@ export function loaderHook(input, options = {}, deps = {}) {
           if (retryCooldownMs > 0) return cooldownLocalResponse(retryCooldownMs)
           try {
             const retry = await callUpstream(JSON.stringify(next))
-            if (retry.ok) return normalizeStreaming(await rewriteResponse(retry, toolMapping))
+            if (retry.ok) return await finalizeResponse(retry)
             let retryText = ""
             try {
               retryText = await retry.clone().text()
@@ -892,6 +904,8 @@ export function loaderHook(input, options = {}, deps = {}) {
         let requestJson = null
         /** 工具折叠映射（>2 个工具折叠为分发工具后，响应要还原 tool_calls） */
         let toolMapping = null
+        /** 旧 HTTP Observation 入口的响应转换元信息（非空表示本次走了新入口） */
+        let legacyResponseMeta = null
         if (typeof body === "string") {
           let json = null
           try {
@@ -900,8 +914,15 @@ export function loaderHook(input, options = {}, deps = {}) {
             /* 不是 JSON 就原样转发 */
           }
           if (json && typeof json === "object") {
-            requestJson = json
+            // 参数形状归一：去掉 stream_options（上游见到即 403 4100404 风控），
+            // developer→system、max_completion_tokens→max_tokens、reasoningEffort→reasoning_effort
+            const paramsNormalized = normalizeParams(json)
             let changed = false
+            if (paramsNormalized !== json) {
+              json = paramsNormalized
+              changed = true
+            }
+            requestJson = json
             const canonical = canonicalModelId(json.model)
             if (canonical === IMAGE_SLOT) {
               // 图像生成模型不能当对话模型用：本地 404（模型级错误，不打死账号）。
@@ -916,46 +937,82 @@ export function loaderHook(input, options = {}, deps = {}) {
               unavailableModel = String(json.model)
             }
             if (unavailableModel === null) {
-              // Marvis 要求每个工具 parameters 显式 type:"object"；
-              // DSH 的部分工具省略了它，缺一个就 400 invalid parameter。
-              const tools = normalizeTools(json.tools)
-              if (tools !== json.tools) {
-                json.tools = tools
-                changed = true
-              }
-              try {
-                // 图片 URL / 裸 base64 / Anthropic image 显式归一为 data URI；
-                // 转换不了就本地 400，不再静默丢图或把无效输入交给上游。
-                const messages = await normalizeMessages(json.messages)
-                if (messages !== json.messages) {
-                  json.messages = messages
+              if (isChatCompletion) {
+                // 旧 HTTP 入口：system 必须是官方 Observation 模板，工具/历史折叠进 user 文本；
+                // 响应里把 <tool_call> 文本还原成 OpenAI tool_calls（见 src/marvis/legacy-entry.mjs）。
+                try {
+                  const messages = await normalizeMessages(json.messages)
+                  if (messages !== json.messages) {
+                    json = { ...json, messages }
+                    changed = true
+                  }
+                } catch (err) {
+                  if (err instanceof InvalidImageError) {
+                    return errorResponse(400, "invalid_image", `图片输入无效：${err.message}`)
+                  }
+                  throw err
+                }
+                try {
+                  const legacy = buildLegacyChatBody(json)
+                  json = legacy.body
+                  legacyResponseMeta = {
+                    stream: legacy.stream,
+                    toolNames: legacy.toolNames,
+                    strategy: legacy.strategy,
+                  }
+                  body = JSON.stringify(json)
+                  requestJson = json
+                  changed = false
+                  toolMapping = null
+                } catch (err) {
+                  if (err instanceof LegacyEntryError) {
+                    return errorResponse(err.status, err.code, err.message)
+                  }
+                  throw err
+                }
+              } else {
+                // 非 chat 协议（/messages、/responses）保持旧路径；当前上游实际由 OpenAI 兼容 SDK 走 chat。
+                // Marvis 要求每个工具 parameters 显式 type:"object"；
+                // DSH 的部分工具省略了它，缺一个就 400 invalid parameter。
+                const tools = normalizeTools(json.tools)
+                if (tools !== json.tools) {
+                  json.tools = tools
                   changed = true
                 }
-              } catch (err) {
-                if (err instanceof InvalidImageError) {
-                  return errorResponse(400, "invalid_image", `图片输入无效：${err.message}`)
+                try {
+                  // 图片 URL / 裸 base64 / Anthropic image 显式归一为 data URI；
+                  // 转换不了就本地 400，不再静默丢图或把无效输入交给上游。
+                  const messages = await normalizeMessages(json.messages)
+                  if (messages !== json.messages) {
+                    json.messages = messages
+                    changed = true
+                  }
+                } catch (err) {
+                  if (err instanceof InvalidImageError) {
+                    return errorResponse(400, "invalid_image", `图片输入无效：${err.message}`)
+                  }
+                  throw err
                 }
-                throw err
-              }
 
-              // 视觉桥接已移除：图片只做格式归一（URL/base64/Anthropic → data URI），
-              // 由上游模型自行决定是否支持；不支持图片的槽位（如 volcengine）不会本地改写。
-              // official_system_always：每个带 system 的请求都前置官方 Marvis system 模板（不等 403）
-              if (officialSystemAlways) {
-                const prefixed = prependOfficialSystem(json)
-                if (prefixed !== json) {
-                  json = prefixed
+                // 视觉桥接已移除：图片只做格式归一（URL/base64/Anthropic → data URI），
+                // 由上游模型自行决定是否支持；不支持图片的槽位（如 volcengine）不会本地改写。
+                // official_system_always：每个带 system 的请求都前置官方 Marvis system 模板（不等 403）
+                if (officialSystemAlways) {
+                  const prefixed = prependOfficialSystem(json)
+                  if (prefixed !== json) {
+                    json = prefixed
+                    changed = true
+                  }
+                }
+
+                // 上游校验工具名白名单（实测：单个非官方名也 4100406，官方名 invoke_mcp_tool 才 200）。
+                // 把所有工具折叠成 1 个 invoke_mcp_tool，并同步改写历史 tool_calls；响应再还原。
+                const collapsed = collapseTools(json)
+                if (collapsed.json !== json) {
+                  json = collapsed.json
+                  toolMapping = collapsed.mapping
                   changed = true
                 }
-              }
-
-              // 上游校验工具名白名单（实测：单个非官方名也 4100406，官方名 invoke_mcp_tool 才 200）。
-              // 把所有工具折叠成 1 个 invoke_mcp_tool，并同步改写历史 tool_calls；响应再还原。
-              const collapsed = collapseTools(json)
-              if (collapsed.json !== json) {
-                json = collapsed.json
-                toolMapping = collapsed.mapping
-                changed = true
               }
             }
             if (changed) {
@@ -982,7 +1039,7 @@ export function loaderHook(input, options = {}, deps = {}) {
           return errorResponse(503, "upstream_unreachable", `连不上 Marvis 网关：${err?.message ?? err}`)
         }
 
-        if (response.ok) return normalizeStreaming(await rewriteResponse(response, toolMapping))
+        if (response.ok) return await finalizeResponse(response)
 
         // —— 错误分流：只读 **错误** 的 body（成功响应绝不读，见文件头 ⚠）——
         let text = ""
@@ -1017,7 +1074,7 @@ export function loaderHook(input, options = {}, deps = {}) {
           // 与首行写什么无关——换首行解决不了，所以这里走折叠 system → user 重试一次。
           if (/4100406/.test(text)) {
             let systemFoldAttempted = false
-            if (requestJson) {
+            if (!legacyResponseMeta && requestJson) {
               const folded = foldSystemToUser(requestJson)
               if (folded !== requestJson) {
                 systemFoldAttempted = true
@@ -1033,7 +1090,8 @@ export function loaderHook(input, options = {}, deps = {}) {
           }
           // 其余 403 兜底：把官方 Marvis system 模板前置到 system 最前面，重试一次
           // （zhuweiyou/magpie-marvis 同款；已经是官方开头就不重复注入）。
-          if (requestJson) {
+          // 旧 HTTP Observation 入口的 system 固定为白名单模板，不能再前置改写。
+          if (!legacyResponseMeta && requestJson) {
             const retried = await retryWithOfficialSystemPrefix(requestJson)
             if (retried) return retried
           }

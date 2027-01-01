@@ -12,6 +12,8 @@ import { join } from "node:path"
 
 process.env.MARVIS_USKEY_MODE = "offline"
 process.env.MARVIS_QIMEI36 = "0123456789abcdef0123456789abcdef0123"
+process.env.MAGPIE_MARVIS_QIMEI_FILE = join(tmpdir(), `magpie-marvis-test-${process.pid}.qimei.json`)
+process.env.MAGPIE_MARVIS_QIMEI_POOL_FILE = join(tmpdir(), `magpie-marvis-test-${process.pid}.qimei.pool.json`)
 process.env.MARVIS_NATIVE_DIR = "Z:\\__no_such_marvis_native__"
 process.env.MARVIS_CLIENT_ROOT = "Z:\\__no_such_marvis_client__"
 process.env.MARVIS_CLIENT_VERSION = "1.60.3800.870"

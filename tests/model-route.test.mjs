@@ -1,3 +1,5 @@
+import { join } from "node:path"
+import { tmpdir } from "node:os"
 // tests/model-route.test.mjs —— /v3/marvis_model_route 可选模块 + loader 集成离线锁
 //
 // ⚠ 所有 fetch 都是 mock；未对真实上游验证过该接口的请求/响应 schema。
@@ -9,6 +11,8 @@ import assert from "node:assert/strict"
 process.env.MARVIS_USKEY_MODE = "offline"
 process.env.MARVIS_NATIVE_DIR = "Z:\\__no_such_marvis_native__"
 process.env.MARVIS_QIMEI36 = "0123456789abcdef0123456789abcdef0123"
+process.env.MAGPIE_MARVIS_QIMEI_FILE = join(tmpdir(), `magpie-marvis-test-${process.pid}.qimei.json`)
+process.env.MAGPIE_MARVIS_QIMEI_POOL_FILE = join(tmpdir(), `magpie-marvis-test-${process.pid}.qimei.pool.json`)
 process.env.MARVIS_CLIENT_VERSION = "1.60.3800.870"
 process.env.MARVIS_PLATFORM_VERSION = "1.60.3800.92"
 delete process.env.MARVIS_MODEL_ROUTE
@@ -209,7 +213,7 @@ test("loader MARVIS_MODEL_ROUTE=1 + main-auto：先路由再聊天，level/exper
   assert.equal(calls[1].url, CHAT_URL)
   assert.equal(routeBody.model, "main-auto")
   assert.equal(routeBody.agent_tag, "main")
-  assert.equal(routeBody.messages.length, 1)
+  assert.equal(routeBody.messages.length, 2, "旧入口折叠后为 system(Observation)+user 两条消息")
   const headers = calls[1].init.headers
   assert.equal(headers["Marvis-Model-Level"], "3")
   assert.equal(headers["Marvis-Experiment-Id"], "exp-loader")

@@ -29,7 +29,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import net from 'node:net';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -91,11 +91,14 @@ async function main() {
 
   gateway = await connectGateway({ waitMs: 90000 });
   console.log('[ws] 已连接 Gateway');
-  if (capture) {
-    // gateway.connected 里可能还带着旧状态 Ready，但重启后 Agent 进程尚未连上；
-    // 必须等到本次连接后的 gateway.agent_connect_status_change -> Ready 再发消息。
-    console.log('[ws] 等待官方 Agent 就绪…');
-    await gateway.waitNextReady(60000);
+  if (capture && gateway.status() !== 'Ready') {
+    // 新版客户端（1.60.3901.x）重启 MarvisEngine 后 Agent 需要一段时间才连上；
+    // 轮询 gateway.status()（connected 初始状态 + agent_connect_status_change 事件都会更新它），
+    // 不依赖单独的新 Ready 事件。
+    console.log(`[ws] 等待官方 Agent 就绪（当前 ${gateway.status()}）…`);
+    const readyDeadline = Date.now() + 150000;
+    while (gateway.status() !== 'Ready' && Date.now() < readyDeadline) await sleep(500);
+    if (gateway.status() !== 'Ready') throw new Error(`等待 Agent Ready 超时（当前状态 ${gateway.status()}）`);
   }
   console.log(`[ws] Agent 就绪（${gateway.status()}）`);
 
@@ -344,6 +347,55 @@ function readGatewayToken() {
   return token ? { token, port } : null;
 }
 
+// 新版客户端（1.60.3901.x）日志不再打印 GetGatewayToken 的 token JSON；
+// 回退：扫描监听 10123 的进程内存，找 ws://127.0.0.1:10123/?token=<hex>&handler=... 里现签的 token。
+// 用 var：main() 在模块顶部就调用了，早于这个声明执行（let 会落进 TDZ）
+var memGatewayInfo = null;
+var memScanFailed = false;
+function scanGatewayTokensFromMemory(port = 10123) {
+  if (memGatewayInfo) return memGatewayInfo;
+  if (memScanFailed) return null;
+  try {
+    let pid = 0;
+    const ns = spawnSync('netstat', ['-ano', '-p', 'tcp'], { encoding: 'utf8', windowsHide: true, timeout: 10000 });
+    for (const line of String(ns.stdout || '').split(/\r?\n/)) {
+      if (!new RegExp(`:${port}\\s`).test(line) || !/LISTENING/i.test(line)) continue;
+      const m = line.trim().split(/\s+/).pop();
+      if (/^\d+$/.test(m)) { pid = Number(m); break; }
+    }
+    if (!pid) { memScanFailed = true; return null; }
+    const desktopSrc = fs.readFileSync(path.join(REPO_ROOT, 'src', 'marvis', 'desktop.mjs'), 'utf8');
+    const csStart = desktopSrc.indexOf('const CS = `') + 'const CS = `'.length;
+    const csEnd = desktopSrc.indexOf('\n`', csStart);
+    const cs = desktopSrc.slice(csStart, csEnd);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'marvis-gw-scan-'));
+    fs.writeFileSync(path.join(dir, 'Scan.cs'), cs, 'utf8');
+    const ps = [
+      "$ErrorActionPreference = 'Stop'",
+      "Add-Type -Path (Join-Path $PSScriptRoot 'Scan.cs')",
+      `$text = [MarvisMemScan]::Scan(${pid}, '127.0.0.1:${port}/?token=')`,
+      "$b = [System.Text.Encoding]::UTF8.GetBytes($text)",
+      "[Console]::Out.Write([Convert]::ToBase64String($b))",
+      "",
+    ].join('\r\n');
+    fs.writeFileSync(path.join(dir, 'run.ps1'), ps, 'utf8');
+    const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(dir, 'run.ps1')], { encoding: 'utf8', windowsHide: true, timeout: 180000, maxBuffer: 256 * 1024 * 1024 });
+    const text = Buffer.from(String(r.stdout || '').trim(), 'base64').toString('utf8');
+    const tokens = [];
+    const rx = new RegExp(`127\\.0\\.0\\.1:${port}/\\?token=([0-9a-f]{16,64})`, 'g');
+    let m;
+    while ((m = rx.exec(text))) { if (!tokens.includes(m[1])) tokens.push(m[1]); }
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+    if (!tokens.length) { memScanFailed = true; return null; }
+    memGatewayInfo = { tokens, port };
+    console.log(`[ws] 日志里没有 Gateway token，已从进程 ${pid} 内存读到 ${tokens.length} 个候选 token`);
+    return memGatewayInfo;
+  } catch {
+    memScanFailed = true;
+    return null;
+  }
+}
+
 function connectOnce(port, token, timeoutMs = 4000) {
   return new Promise((resolve, reject) => {
     let opened = false, done = false;
@@ -377,13 +429,24 @@ async function connectGateway({ waitMs }) {
   let lastErr;
   while (Date.now() < deadline) {
     const info = readGatewayToken();
-    if (!info) { await sleep(500); continue; }
-    try {
-      return await connectOnce(info.port, info.token, 3500);
-    } catch (e) {
-      lastErr = e;
-      await sleep(700);
+    if (info) {
+      try {
+        return await connectOnce(info.port, info.token, 3500);
+      } catch (e) {
+        lastErr = e;
+      }
     }
+    const mem = scanGatewayTokensFromMemory(10123);
+    if (mem) {
+      for (const token of mem.tokens) {
+        try {
+          return await connectOnce(mem.port, token, 3500);
+        } catch (e) {
+          lastErr = e;
+        }
+      }
+    }
+    await sleep(700);
   }
   throw new Error(`无法连接 Marvis Gateway: ${lastErr?.message || '未读到 token'}`);
 }
@@ -499,9 +562,9 @@ function makeGateway(socket, connectedMsg) {
       const ag = extractAgUi(msg);
       if (ag) {
         const cid = ag.conversation_id || ag.threadId;
-        const rid = ag.response_id;
+        // 新版（1.60.3901.x）网关会用自己的 response_id 替换客户端请求里的 response_id，
+        // 不能拿本地生成的 responseId 比对；只按 conversation_id 过滤（订阅本身也按会话隔离）。
         if (cid && cid !== conversationId) return;
-        if (rid && rid !== responseId) return;
         eventCount++;
         const type = ag.type;
         if (type === 'RUN_STARTED') {
@@ -511,6 +574,10 @@ function makeGateway(socket, connectedMsg) {
         if (type === 'TEXT_MESSAGE_CONTENT') {
           const delta = ag.delta ?? ag.value?.delta ?? ag.content ?? '';
           if (typeof delta === 'string') streamText += delta;
+          return;
+        }
+        if (type === 'TEXT_MESSAGE_END') {
+          if (typeof ag.content === 'string' && ag.content.trim()) completeText = ag.content;
           return;
         }
         if (type === 'CUSTOM' && ag.name === 'message_complete') {
@@ -576,7 +643,21 @@ function makeGateway(socket, connectedMsg) {
 }
 
 function extractAgUi(msg) {
-  // 网关帧外形：{event:'ag_ui_event', type:'event', data:{event:'ag_ui_event', type:'RUN_FINISHED', ...}}
+  // 新版（1.60.3901.x）：{event:'ag_ui_event', type:'event', data:{type:'RUN_FINISHED', conversation_id, response_id, ...}}
+  if (
+    msg &&
+    msg.event === 'ag_ui_event' &&
+    msg.data &&
+    typeof msg.data === 'object' &&
+    typeof msg.data.type === 'string' &&
+    msg.data.type !== 'event'
+  ) {
+    const d = msg.data;
+    if ('conversation_id' in d || 'response_id' in d || 'threadId' in d) {
+      return { ...d, conversation_id: d.conversation_id ?? msg.conversation_id, response_id: d.response_id ?? msg.response_id };
+    }
+  }
+  // 旧网关帧外形：{event:'ag_ui_event', type:'event', data:{event:'ag_ui_event', type:'RUN_FINISHED', ...}}
   // 以及 {event:'conversation.run_completed', type:'event', data:{event:'ag_ui_event', type:'RUN_FINISHED', result_content:...}}
   const seen = new Set();
   function walk(obj, depth = 0) {

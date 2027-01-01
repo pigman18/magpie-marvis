@@ -1,3 +1,5 @@
+import { join } from "node:path"
+import { tmpdir } from "node:os"
 // issue #8 回归锁：main-auto 能力声明 + 三种图片输入归一。
 // 全部离线；远程图片与 Marvis 网关都用 stub，不需要凭据。
 
@@ -7,6 +9,8 @@ import assert from "node:assert/strict"
 // 离线出票：不读本机 Marvis 客户端、不触网，也不启用 opt-in 的 model_route
 process.env.MARVIS_USKEY_MODE = "offline"
 process.env.MARVIS_QIMEI36 = "0123456789abcdef0123456789abcdef0123"
+process.env.MAGPIE_MARVIS_QIMEI_FILE = join(tmpdir(), `magpie-marvis-test-${process.pid}.qimei.json`)
+process.env.MAGPIE_MARVIS_QIMEI_POOL_FILE = join(tmpdir(), `magpie-marvis-test-${process.pid}.qimei.pool.json`)
 process.env.MARVIS_NATIVE_DIR = "Z:\\__no_such_marvis_native__"
 process.env.MARVIS_CLIENT_ROOT = "Z:\\__no_such_marvis_client__"
 process.env.MARVIS_CLIENT_VERSION = "1.60.3800.870"
@@ -159,7 +163,7 @@ test("loader 将远程图片归一后再发聊天请求，并移除旧 content-l
     assert.equal(calls[1].url, CHAT_URL)
     const sent = JSON.parse(calls[1].init.body)
     assert.equal(sent.model, "hunyuan-turbos-vision")
-    assert.equal(sent.messages[0].content[0].image_url.url, DATA_URI)
+    assert.equal(sent.messages[1].content[0].image_url.url, DATA_URI)
     assert.equal(calls[1].init.headers["content-length"], undefined)
     assert.equal(calls[1].init.headers["Content-Length"], undefined)
   } finally {
@@ -235,7 +239,7 @@ test("denylist 为空：kimi-k2.5 不再在下载图片前被拦截，图片归�
     assert.equal(calls[0][0], PUBLIC_IP_URL)
     const chatBody = JSON.parse(calls[1][1].body)
     assert.equal(chatBody.model, "kimi-k2.5")
-    assert.match(chatBody.messages[0].content[0].image_url.url, /^data:image\/png;base64,/)
+    assert.match(chatBody.messages[1].content[0].image_url.url, /^data:image\/png;base64,/)
   } finally {
     globalThis.fetch = real
   }

@@ -30,6 +30,7 @@ delete process.env.MARVIS_REGEN_WINDOW_MS
 process.env.MARVIS_LOG_SERVED = "0"
 process.env.MARVIS_COOLDOWN_FILE = join(DIR, "cooldown.json")
 process.env.MAGPIE_MARVIS_QIMEI_FILE = join(DIR, "qimei.json")
+process.env.MAGPIE_MARVIS_QIMEI_POOL_FILE = join(DIR, "qimei.pool.json")
 
 const { loaderHook } = await import("../src/hooks/loader.mjs")
 const { riskCooldownRemainingMs, resetCooldownState, regenCount, recordRegen, clearRegen } = await import("../src/marvis/cooldown.mjs")

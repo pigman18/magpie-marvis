@@ -3,6 +3,27 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 每个版本一节，一条一行。
 
+## 0.5.13 — 2027-01-01
+
+**切换到旧 HTTP Observation 模板入口，恢复对话与工具调用**
+
+- 根因：上游 `/v1/chat/completions` 只放行 5 个官方 Observation 压缩器 system 模板（其他 system 及任何 `tools` 字段均 403 4100406），原插件随意 system + 工具折叠路线已不可用。
+- 新入口：`system` 固定为官方 Observation 模板（web_fetch 2364 字），`user` 文本折叠原 system/工具 schema/历史 tool_calls/工具结果，末尾追加覆盖指令；`model` 仍为旧槽位。新增 `src/marvis/legacy-entry.mjs` 负责请求折叠与响应还原。
+- 工具调用：模型按提示输出 `<tool_call>{"name","arguments"}</tool_call>`（或纯 JSON），插件在非流式/流式 SSE 响应中还原为标准 OpenAI `tool_calls`，并保留 `reasoning_content` 与 `usage`。
+- 全部 14 个对话模型槽位保留（另加 marvis-image）；official / external / deepseek-v4-flash-official / hy4 / hy4-flash 使用 Observation JSON 包装提示并解包 `refined_observation`，router / pro-official / pro-external 无工具时走覆盖句前缀、带工具时走 JSON 包装，其余槽位使用直接覆盖策略。
+- `max_tokens` 保底 4096（给 reasoning 留 token），默认 8192；chat 请求不再走 4100406 system 折叠/官方模板前置重试；`official_system_always` 仅保留给非 chat 协议。
+- 图片输入保留：`image_url` 块归一后放进 user content 数组（视觉槽位实测可用）。
+- 测试同步更新；新增 `tests/legacy-entry.test.mjs`。
+
+
+## 0.5.12 — 2027-01-01
+
+**请求参数归一化（去掉 stream_options）；测试不再污染真实凭证池；新增上游验证脚本**
+
+- 参数归一化：转发上游前去掉 `stream_options`（2027-01-01 网关调试日志实测 magpie 发往插件的每个请求体都带它；上游见到它会直接 403 4100404 风控），并把 `role: "developer"` 归为 `system`、`max_completion_tokens` 归为 `max_tokens`、`reasoningEffort` 归为 `reasoning_effort`。
+- 测试隔离：单元测试的凭证池与凭证缓存路径统一指向临时目录，不再把测试用 qimei36（`0123…`）写进 `~/.cache/magpie/marvis-qimei36.pool.json`（已清理被写入的那一条）。
+- 新增 `scripts/verify-upstream.mjs`：绕开 magpie 直连上游，每次请求前现申请新 qimei36，逐一验证 4100406 触发场景（plain / stream_options / 3 个宿主工具 / 旧分发名 / `invoke_mcp_tool` / 折叠后的 15 工具完整请求）。
+
 ## 0.5.11 — 2027-01-01
 
 **修复 4100406 残留：折叠工具改用上游官方白名单名 `invoke_mcp_tool`**

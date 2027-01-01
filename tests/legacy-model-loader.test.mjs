@@ -1,3 +1,5 @@
+import { join } from "node:path"
+import { tmpdir } from "node:os"
 // tests/legacy-model-loader.test.mjs —— 旧真实槽位必须继续出网（0.2.21 allowlist 误伤回归锁）
 //
 // 事故现场：0.2.21 的 loader 用 TABLE allowlist 拦模型。TABLE 是**对外展示目录**，
@@ -26,6 +28,8 @@ import assert from "node:assert/strict"
 // 离线出票：不读本机 Marvis 客户端、不触网，也不启用 opt-in 的 model_route
 process.env.MARVIS_USKEY_MODE = "offline"
 process.env.MARVIS_QIMEI36 = "0123456789abcdef0123456789abcdef0123"
+process.env.MAGPIE_MARVIS_QIMEI_FILE = join(tmpdir(), `magpie-marvis-test-${process.pid}.qimei.json`)
+process.env.MAGPIE_MARVIS_QIMEI_POOL_FILE = join(tmpdir(), `magpie-marvis-test-${process.pid}.qimei.pool.json`)
 process.env.MARVIS_NATIVE_DIR = "Z:\\__no_such_marvis_native__"
 process.env.MARVIS_CLIENT_ROOT = "Z:\\__no_such_marvis_client__"
 process.env.MARVIS_CLIENT_VERSION = "1.60.3800.870"
@@ -239,7 +243,7 @@ test("上游只说「无效模型id」没有业务码时也归入 404（fetch �
 })
 
 // ─────────────────────────────────────────────────────────────
-// ④ TABLE 15 条（0.5.3 的 11 条 + 0.5.6 补入的 3 条 + 0.5.7 的 grounder-model；0.5.8 的 hunyuan-2.0-instruct-20251111 已在 0.5.9 撤销）全部放行；旧数字下标不再映射；main-auto 仍是内部槽位
+// ④ TABLE 15 条（14 对话 + marvis-image）全部放行；旧数字下标不再映射；main-auto 仍是内部槽位
 // ─────────────────────────────────────────────────────────────
 
 test("TABLE 15 条槽位 / 显示名全部放行且出网（marvis-image 除外）；旧数字下标原样透传", async () => {
