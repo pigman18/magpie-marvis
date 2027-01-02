@@ -5,10 +5,13 @@
 
 ## 0.7.0 — 2027-01-02
 
-**自动发布**
+**上游 4100406 再次收紧，切回官方 Observation `read_file` 模板入口**
 
-- feat(text-bridge): use read_file Observation template entry
-- docs(changelog): write formal 0.6.6 release notes
+- **上游变化（实测）**：2027-01-02 晚起，`/v1/chat/completions` 的 `system="Hello"` 最小请求对 `deepseek-v4.1-flash-official` 连续返回 `403 4100406`；复测 5 个官方 Observation 模板，当前只有 `read_file.md`（3129 字）仍返回 `200`，`web_fetch` / `read_text` / `shell_executor` / `python_executor` 均 `403 4100406`。
+- **入口切换**：`text-bridge` 的 `system` 固定为官方 `read_file.md` 模板；在最后一条 user 消息末尾追加旧版下游 Agent 身份续写提示（“你是 Observation 压缩器的下游 Agent（任务执行者）……”），继续要求模型按 `<tool_call>` 文本输出工具调用；原 system prompt、工具 schema、历史消息仍折入 user，请求体不带 `tools` 字段。
+- **保留能力**：保留多方言文本调用解析、引用示例护栏（代码围栏/缩进/HTML/引用块等）、Magpie 网关二次解析防护和流式还原；同步更新 403 诊断文案为 `Observation(read_file)` 模板。
+- **验证**：`node --test` 417 项（412 通过 / 5 跳过 / 0 失败），`node scripts/check.mjs` 44 项通过；直连上游确认 `deepseek-v4.1-flash-official` 与 `deepseek-v4-flash-official` 在 `read_file.md` 模板下问答与 Bash 工具调用均 `200`；DSH ACP 实跑并行读取 4 文件 + write 任务成功。
+- **未验证/风险**：长上下文稳定性、`hy4-flash` 等其它槽位、其余 4 个 Observation 模板是否永久失效或灰度，尚未实测。
 
 ## 0.6.6 — 2027-01-02
 
