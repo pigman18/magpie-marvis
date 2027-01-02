@@ -5,10 +5,14 @@
 
 ## 0.6.3 — 2027-01-02
 
-**自动发布**
+**文本桥接改用现成解析库，修复 arguments 套壳与多吐括号导致的 Bash 校验报错**
 
-- feat(text-bridge): use jsonrepair and tool-call-normalize for text tool calls
-- docs(changelog): write formal 0.6.2 release notes
+- **现成库替换自写修复**：引入 `jsonrepair@3.15.0` 替换自写 JSON 容错逻辑（多吐闭合括号、截断、非法转义、字符串化参数等）；标准闭合 Hermes `<tool_call>` 块交由 `@inhuman.tools/tool-call-normalize@0.5.3` 归一化，属性标签/未闭合/引号内字面量等仍走本地适配层。
+- **通用 text-call 解析器**：新增 `src/marvis/text-call-parser.mjs`，覆盖 Hermes、DSML（全角/半角竖线）、GLM `<arg_key>/<arg_value>`、half-Hermes `<parameter>`、Anthropic `<tool_use>`、`<invoke>`/命名空间 invoke、MiniMax、Qwen-Agent、ChatGLM、Mistral、Llama `<|python_tag|>`、JSON 代码块、Python 调用语法与 ReAct；支持 schema 感知 `arguments` 拆壳（含多键外壳合并）、无 name 推断、白名单过滤与引号字面量保护。
+- **解析修复**：修复会话 `01975b1b` 实拍的 `arguments` 为字符串且内部 JSON 尾部多吐 `}` 时 Bash 报 `command missing / unexpected arguments`；未授权或损坏的工具块保留为正文。
+- **流式**：普通正文先增量透出，只扣留工具调用标记，工具调用在流尾还原。
+- **依赖与发布**：新增 `package-lock.json`，CI 增加依赖安装步骤；`scripts/verify-upstream.mjs` 保留 `metadata.nas` 标记。
+- **验证**：`node --test` 391 项（386 通过 / 5 跳过 / 0 失败），`scripts/check.mjs` 44 项通过；真实上游 Hello 桥接回归 5/5 通过（200，含流式与 tool_calls 还原）。
 
 ## 0.6.2 — 2027-01-02
 
