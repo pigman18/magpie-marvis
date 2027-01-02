@@ -1338,6 +1338,39 @@ function parseToolCallBody(content, attrsName, reg, opts = {}) {
     }
   }
 
+  // 2b) Hybrid attr-name + child arguments wrapper:
+  // <tool_call name="Write"><arguments>{"file_path":...}</arguments></tool_call>
+  if (attrsName) {
+    const wrapped = /^\s*<(arguments|parameters|params|input)\b[^>]*>([\s\S]*?)<\/\1\s*>/i.exec(body)
+    if (wrapped) {
+      const rest = body.slice(wrapped[0].length)
+      const restLead = /^\s*/.exec(rest)[0].length
+      const closeM = /^<\/tool_call\s*>/i.exec(rest.slice(restLead))
+      const nextBlock = /^<tool_call\b/i.test(rest.slice(restLead))
+      if (closeM || rest.slice(restLead).trim() === "" || nextBlock) {
+        const inner = wrapped[2].trim()
+        let parsed = inner ? safeJsonLoads(inner, undefined) : {}
+        if (typeof parsed === "string") parsed = safeJsonLoads(parsed, undefined)
+        if (isPlainObject(parsed)) {
+          const looksLikeCall = ["name", "tool", "tool_name", "function"].some((k) => k in parsed)
+          const extracted = looksLikeCall ? extractCallFromValue(parsed, reg, { hintName: attrsName }) : []
+          const call =
+            extracted.length > 0
+              ? extracted[0]
+              : makeCall(attrsName, parsed, reg, { hintName: attrsName })
+          if (call) {
+            const consumedExtra = wrapped[0].length + restLead + (closeM ? closeM[0].length : 0)
+            return {
+              call,
+              consumed: leadLen + fence + consumedExtra,
+              closed: Boolean(closeM),
+            }
+          }
+        }
+      }
+    }
+  }
+
   // 3) GLM: <tool_call>name<arg_key>k</arg_key><arg_value>v</arg_value>...</tool_call>
   const glmName = /^\s*([^\s<>{}"]+)\s*/.exec(body)
   if (glmName && !body.trimStart().startsWith("<")) {
