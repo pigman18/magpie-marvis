@@ -3,6 +3,15 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 每个版本一节，一条一行。
 
+## 0.6.2 — 2027-01-02
+
+**自动发布**
+
+- feat(auth): auto-capture NAS callback in isolated browser
+- docs: record real NAS login verification
+- feat(auth): add NAS QR login (loginType=6, no qimei/uskey)
+- ci(release): switch to manual workflow_dispatch release with github-actions bot
+
 ## 0.6.1 — 2027-01-02
 
 **适配上游新规则：切换为 `system="Hello"` 文本桥接，修复 403 4100406 与 Observation 角色冲突**
