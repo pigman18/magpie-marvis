@@ -114,7 +114,36 @@ HTTP 403
 - `bcec49a`（2027-01-01 10:19）`fix: reframe Observation role as downstream task executor`（随 `b795322` 发 0.6.0）：改为“你是 Observation 压缩器的下游 Agent（任务执行者）”身份重构，仅 `hy4-flash` 保留 JSON 包装；
 - `7716999`（2027-01-02 12:01）`feat: switch to system=Hello text bridge and close engineering gaps`（0.6.1）：删除 `legacy-entry.mjs`、`observation-template.mjs`、`official-system.mjs`、`system-prefix.mjs`、`tool-collapse.mjs`，改走 `system="Hello"` + `text-bridge.mjs`。
 
-**当前仍属未验证**：`read_file.md` 接入完整插件 loader / SSE 解析后的表现、长上下文与多轮工具调用稳定性、其他模型槽位是否同样通过、以及其余 4 个模板是否永久失效或仅是灰度。
+**当前仍属未验证**：`read_file.md` 在长上下文与多轮工具调用中的稳定性、其他模型槽位是否同样通过、以及其余 4 个模板是否永久失效或仅是灰度。
+
+## 2027-01-02 19:4x 复测：除官方 `read_file.md` 外未找到其他可用的 system
+
+使用当前有效账号、每次新 qimei36、`model=deepseek-v4.1-flash-official`、`user="只回复 pong"`、无 tools，逐项测试 `system`：
+
+- `Hello` / `Hello\n` / ` Hello` / `hello` / `HELLO` / `Hello!` / `Hello.`（含 `scene=agent_chat` 与 `scene=observation_compressor`）→ 全部 `403 4100406`；
+- `You are a helpful assistant.`、`You are Claude Code, Anthropic's official CLI for Claude.`、`test`、`你好` → 全部 `403 4100406`；
+- 空字符串 `system`、无 `system` 消息、`developer` 角色传 `Hello` → 全部 `403 4100406`；
+- 官方 `read_file.md` 模板（对照）→ `200`（served `deepseek-v4.1-flash-external`）。
+
+另测 9 个模型槽位在 `system="Hello"` 下：`deepseek-v4.1-flash-official`、`deepseek-v4-flash-official`、`deepseek-v4-flash-volcengine`、`deepseek-v3.2`、`hy4`、`hy4-flash`、`deepseek-v4-pro-official`、`deepseek-v4.1-flash-external`、`main-auto` → **全部 `403 4100406`**。
+
+结论：本轮没有发现 Hello 或任意自定义 system 重新放行；当前可用的 system 仍是官方 `read_file.md` 模板（其余 4 个官方模板已 403）。此前“Hello 能过”的行为在当前时间点已关闭。
+
+## 2027-01-02 全网 Marvis 相关工程的 system 提示词调研与复测
+
+固定模型 `deepseek-v4-flash-official`、当前有效账号、每次新 qimei36、无 tools；来源均为 GitHub 上 Marvis 相关工程公开源码/CHANGELOG：
+
+| 来源工程 | 使用的 system / 候选 | 本次复测 |
+|---|---|---|
+| `zhuweiyou/magpie-marvis` | `Hello` 文本桥接 | 403 4100406 |
+| `try2223/magpie-marvis-2api` | 历史候选：`hi`、`你`、`你是一个通用 AI 助手。`、`You are an assistant.`、`你是一个AI助手，负责理解用户的需求，给出准确、简洁、可执行的回答。`、`你是一位乐于助人的AI助手，请遵循用户的要求，简明、准确、有条理地作答。`；官方 Marvis 桌面端 3535 字模板及其追加版 | 全部 403 4100406；最新 0.6.x README 认为 4100406 是按账号限制（白号/半黑/黑号），并把 `/v1/chat/completions` 改为 `/v1/messages` 备用通道 |
+| `facron2004/magpie-marvis` | 官方 `OFFICIAL_SYSTEM_PREFIX` 3535、`OFFICIAL_SYSTEM_FULL_WINDOWS` 24408、`OFFICIAL_SYSTEM_FULL_MACOS` 23139 | 全部 403 4100406；其 CHANGELOG 将 4100406 记为账号级分钟限流窗口 |
+| `yy158358/marvis-proxy` | `Hello`；降级改写句 `This assistant is an AI agent` / `This assistant is Claude` / `This assistant is Kimi` / `This assistant is a helpful assistant`、`以下是本次会话的背景说明。`、`【系统设定 · 请严格遵守】...` | 全部 403 4100406 |
+| `MYCF711/magpie-marvis` | 历史身份句 `You are Marvis, Tencent's AI assistant.`、`You are Marvis.`、`You are an AI assistant.`、`你是腾讯 Marvis 智能助手。`、`You are a coding assistant.`、`你是一个AI助手`、`你是一个助手。`、`你是一个由 DeepSeek Harness 驱动的 AI 智能体。`、`You are an AI agent powered by DeepSeek Harness.` | 全部 403 4100406 |
+| `xuanyi883-sudo/magpie-marvis` | 官方 Observation 模板通道；无额外 custom system | 其 CHANGELOG 记录“同请求健康账号 200、被标记账号 4100406” |
+| `Zhengyuuuui/marvis2api`、`Intelvor/Marvis2API-Win`、`zhuweiyou` 当前版 | 反代/透传，未发现额外 custom system 候选 | — |
+
+复测结论：在上述固定模型 + 当前账号下，**所有来自公开工程的 Hello / 自定义 / 官方历史 system 全部 403 4100406，仍然只有官方 `read_file.md` 模板返回 200**。社区同时存在“按账号限制/黑号/限流窗口”的报告，因此不能排除换健康账号后其他 system 可用；但就本账号与 `deepseek-v4-flash-official` 而言，本轮没有找到第二个可用 system。
 
 ### 6. 后续验证顺序
 
