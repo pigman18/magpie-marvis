@@ -3,6 +3,13 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 每个版本一节，一条一行。
 
+## 0.6.5 — 2027-01-02
+
+**自动发布**
+
+- fix(text-bridge): guard quoted tool-call examples from execution
+- docs(changelog): write formal 0.6.4 release notes
+
 ## 0.6.4 — 2027-01-02
 
 **修复截断工具调用带闭合标签时正文泄漏**
