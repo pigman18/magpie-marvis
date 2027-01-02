@@ -3,6 +3,19 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 每个版本一节，一条一行。
 
+## 0.6.1 — 2027-01-02
+
+**适配上游新规则：切换为 `system="Hello"` 文本桥接，修复 403 4100406 与 Observation 角色冲突**
+
+- **上游规则变化**：2027-01-02 起 `/v1/chat/completions` 拒绝任何非空 `tools` 字段，`system` 只放行字面量 `"Hello"` 或完整官方模板；0.6.0 的 Observation 模板入口已不可用（0-tool/15-tool 均 403 4100406，issue #17）。
+- **入口切换**：所有补全请求改为 `system="Hello"` 文本桥接（参考 zhuweiyou/magpie-marvis 0.21.5）：删除 `tools/tool_choice`，原 system、工具目录/协议折进前置 user，历史 `tool_calls`/`tool` 结果文本化；删除旧 `legacy-entry`、Observation 模板、`system-prefix`、`official-system`、`tool-collapse` 与 `official_system_always` 开关。
+- **工具调用还原**：响应侧把 `<tool_call>` / DSML 文本还原为标准 `tool_calls`，覆盖属性式 `<tool_call name="Bash">`、无 name 按 tools schema 推断、未闭合块、`arguments` 套壳、引号内字面量、残留闭合标签、JSON 字符串里的 `</tool_call>` 字面量；`tool_choice:none` 保留不注入/不还原语义。
+- **修复 issue #16**：移除 Observation 压缩器模板与身份重构提示，长上下文多步工具调用不再因角色冲突输出 `{"should_compress":...}` 导致会话假完成；`deepseek-v4-flash-official` 长工具历史复测正常还原 `tool_calls`。
+- **可观测性与诊断**：403 / 4100406 / 4100404 的错误体和日志附带 `model`、`resp`、`conv`、`qimei` 前 8 位与上游原始返回片段；更新 4100406 提示文案；Buffer / Uint8Array 请求体也会解析改写。
+- **平滑流式与请求闸门**：新增可选 `stream_smooth` 插件选项（默认关，`MARVIS_STREAM_SMOOTH=1` 可开）按积压自适应节拍输出正文/思考；新增设备级请求闸门（同 guid 默认 2 并发、5 秒 2 个发起点，等待超时返回 429）。
+- **兼容性与 CI**：tool-schema 补齐空/缺失 `parameters` 并删除 `description:null`；请求头增加 `Accept-Encoding`（按 zstd 能力），默认 `clientPlatformVersion=1.60.3800.108` / `osVersion=Windows-10-10.0.20348`；新增 push/PR 测试工作流。
+- **保留能力**：qimei 缓存与 4100404 自动换凭证/旧凭证池/设备冷却、14 个对话槽位 + `marvis-image`、图片输入、`max_tokens` 显式过小时保底 4096。
+
 ## 0.6.0 — 2027-01-01
 
 **适配 Marvis 长连接改版：改用旧 HTTP Observation 压缩器通道恢复对话与工具调用**
