@@ -283,6 +283,34 @@ export function completeTruncatedJson(src) {
   return out
 }
 
+/**
+ * Find a closing </tool_call> outside JSON string literals. Needed when the
+ * model emits a truncated JSON object followed by the closing tag (e.g. missing
+ * one outer `}` before </tool_call>): the tag must not be fed into jsonrepair.
+ */
+function findClosingToolCallTag(text) {
+  let inStr = false
+  let esc = false
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]
+    if (inStr) {
+      if (esc) esc = false
+      else if (ch === "\\") esc = true
+      else if (ch === '"') inStr = false
+      continue
+    }
+    if (ch === '"') {
+      inStr = true
+      continue
+    }
+    if (ch === "<") {
+      const m = /^<\/tool_call\s*>/i.exec(text.slice(i))
+      if (m) return { index: i, length: m[0].length }
+    }
+  }
+  return null
+}
+
 /** From text[start] === "{" scan to the matching close; -1 if truncated. */
 function scanJsonObjectEnd(text, start) {
   let depth = 0
@@ -888,13 +916,19 @@ function parseToolCallBody(content, attrsName, reg, opts = {}) {
   if (body.startsWith("{")) {
     const end = scanJsonObjectEnd(body, 0)
     const truncated = end < 0
-    const candidateRaw = truncated ? body : body.slice(0, end)
+    const closingTag = truncated ? findClosingToolCallTag(body) : null
+    const candidateRaw = truncated
+      ? closingTag
+        ? body.slice(0, closingTag.index)
+        : body
+      : body.slice(0, end)
+    const truncatedEnd = truncated ? (closingTag ? closingTag.index + closingTag.length : body.length) : end
     let parsed = safeJsonLoads(candidateRaw, undefined)
     if (parsed === undefined && truncated) {
       parsed = safeJsonLoads(completeTruncatedJson(candidateRaw), undefined)
     }
     if (isPlainObject(parsed)) {
-      let afterLen = end > 0 ? end : body.length
+      let afterLen = end > 0 ? end : candidateRaw.length
       // Check for parameter tags following a name-only JSON head.
       const tail = body.slice(afterLen)
       const tailTrim = tail.replace(/^\s+/, "")
@@ -953,9 +987,9 @@ function parseToolCallBody(content, attrsName, reg, opts = {}) {
           return { calls, consumed: leadLen + fence + junkLen, closed: false }
         }
       } else if (calls.length > 0) {
-        // Truncated JSON: consume the candidate (rest of block); completeTruncated
-        // may have appended closing braces, so consumed is to end of content.
-        return { calls, consumed: leadLen + fence + body.length, closed: false }
+        // Truncated JSON: consume through the optional closing tag (but don't
+        // swallow prose that follows it).
+        return { calls, consumed: leadLen + fence + truncatedEnd, closed: Boolean(closingTag) }
       }
     }
   }

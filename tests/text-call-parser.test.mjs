@@ -304,6 +304,30 @@ test("arguments 是字符串且尾部多吐闭合括号也能拆壳（2027-01-02
   }
 })
 
+test("截断 JSON 后带 </tool_call> 闭合标签也能还原（2027-01-02 会话 14:37 实拍）", () => {
+  const full = JSON.stringify({
+    name: "Bash",
+    arguments: {
+      command: `curl -s "https://usemagpie.ai/api/plugins/tagged" -o /tmp/out.json`,
+      description: "再次查询 usemagpie.ai 索引的生成时间是否更新",
+    },
+  })
+  // 缺外层 `}`，但后面有闭合标签（解析失败时 stripOrphanCloseTags 会把标签剥掉）。
+  const src = `<tool_call>${full.slice(0, -1)}</tool_call>`
+  for (const opts of [{}, { useLibrary: false }]) {
+    const { text, calls } = extractTextToolCalls(src, TOOLS, opts)
+    assert.equal(calls.length, 1, JSON.stringify(opts))
+    assert.equal(calls[0].name, "Bash")
+    assert.match(calls[0].arguments.command, /usemagpie\.ai/)
+    assert.equal(calls[0].arguments.description, "再次查询 usemagpie.ai 索引的生成时间是否更新")
+    assert.equal(text, "")
+  }
+  const withTail = `${src}\n后面的话`
+  const r2 = extractTextToolCalls(withTail, TOOLS, { useLibrary: false })
+  assert.equal(r2.calls.length, 1)
+  assert.equal(r2.text, "后面的话")
+})
+
 test("白名单护栏：未提供的工具调用保留为正文，不被还原", () => {
   const src =
     '前文\n<tool_call>{"name":"delete_everything","arguments":{"path":"/"}}</tool_call>\n' +
