@@ -5,12 +5,11 @@
 
 ## 0.7.2 — 2027-01-02
 
-**自动发布**
+**诊断信息带上插件版本号，清理 Hello 旧文案**
 
-- fix(loader): include plugin version in diagnostics and update stale Hello wording
-- docs: add tool-call bridge research and upstream protocol notes
-- chore: remove project license file and metadata
-- docs(changelog): write formal 0.7.1 release notes
+- **403 / 4100404 诊断补版本号**：错误里的诊断信息新增 `plugin=<version>`（从 `package.json` 读取，如 `诊断信息：plugin=0.7.2 model=… resp=… conv=… qimei=…`），反馈问题时不用再猜用户装的是哪一版。
+- **清理残留旧描述**：`loader.mjs`、`context.mjs`、`text-bridge.mjs` 注释、README 与 npm 描述中仍写着 `system="Hello"` 的当前行为说明全部改为官方 Observation(`read_file`) 模板文本桥接；删除未使用的 `HELLO_SYSTEM` 导出。
+- **验证**：`node --test` 419 项（414 通过 / 5 跳过 / 0 失败），`node scripts/check.mjs` 40 项通过。
 
 ## 0.7.1 — 2027-01-02
 
