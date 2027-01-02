@@ -184,10 +184,21 @@ export function prepareTextBridgeRequest(json) {
     flat.push(message)
   }
 
-  const intro = [bridgeText, systemTexts.join("\n\n")].filter(Boolean).join("\n\n")
+  const intro = systemTexts.join("\n\n")
   const messages = [{ role: "system", content: HELLO_SYSTEM }]
   if (intro) messages.push({ role: "user", content: intro })
   messages.push(...flat)
+  if (bridgeText) {
+    const last = messages[messages.length - 1]
+    if (flat.length > 0 && last && last.role === "user" && typeof last.content === "string") {
+      messages[messages.length - 1] = {
+        ...last,
+        content: last.content ? `${last.content}\n\n${bridgeText}` : bridgeText,
+      }
+    } else {
+      messages.push({ role: "user", content: bridgeText })
+    }
+  }
 
   const out = { ...json, messages }
   delete out.tools
