@@ -63,7 +63,7 @@ test("prepareTextBridgeRequest：system 固定 Hello，原 system 折进前置 u
   assert.equal(out.tools, undefined)
 })
 
-test("prepareTextBridgeRequest：tools 折成协议文本进前置 user，tools / tool_choice 被删", () => {
+test("prepareTextBridgeRequest：tools 折成协议文本追加到最后一条 user，tools / tool_choice 被删", () => {
   const json = {
     model: MODEL,
     messages: [{ role: "user", content: "读文件" }],
@@ -72,11 +72,10 @@ test("prepareTextBridgeRequest：tools 折成协议文本进前置 user，tools 
   }
   const out = prepareTextBridgeRequest(json)
   assert.equal(out.messages[0].content, HELLO_SYSTEM)
-  assert.equal(out.messages[1].role, "user")
-  assert.match(out.messages[1].content, /## Tools \(text bridge\)/)
+  assert.deepEqual(out.messages.map((m) => m.role), ["system", "user"])
+  assert.match(out.messages[1].content, /^读文件\n\n## Tools \(text bridge\)/)
   assert.match(out.messages[1].content, /- read/)
   assert.match(out.messages[1].content, /parameters: /)
-  assert.equal(out.messages[2].content, "读文件")
   assert.equal(out.tools, undefined)
   assert.equal("tool_choice" in out, false)
 })
@@ -99,14 +98,14 @@ test("prepareTextBridgeRequest：历史 tool_calls / tool 结果摊平成文本"
   const out = prepareTextBridgeRequest(json)
   assert.deepEqual(
     out.messages.map((m) => m.role),
-    ["system", "user", "user", "assistant", "user", "user"],
+    ["system", "user", "assistant", "user", "user"],
   )
-  const assistant = out.messages[3]
+  const assistant = out.messages[2]
   assert.equal(assistant.tool_calls, undefined)
   assert.equal(assistant.content, '<tool_call>{"name":"read","arguments":{"path":"/tmp/a.txt"}}</tool_call>')
-  const toolMsg = out.messages[4]
+  const toolMsg = out.messages[3]
   assert.equal(toolMsg.content, "<tool_result>hello</tool_result>")
-  assert.equal(out.messages[5].content, "继续")
+  assert.match(out.messages[4].content, /^继续\n\n## Tools \(text bridge\)/)
 })
 
 test("prepareTextBridgeRequest：tool_choice:none 不注入协议文本，仍删 tools", () => {
@@ -836,9 +835,9 @@ test("loader：带 tools 的请求——上游收到 system=Hello、协议在 us
       const sent = JSON.parse(calls[0].body)
       assert.equal(sent.messages[0].role, "system")
       assert.equal(sent.messages[0].content, HELLO_SYSTEM)
-      assert.match(sent.messages[1].content, /## Tools \(text bridge\)/)
-      assert.match(sent.messages[1].content, /自定义 persona/)
-      assert.equal(sent.messages[2].content, "读文件")
+      assert.equal(sent.messages[1].content, "自定义 persona")
+      assert.match(sent.messages[2].content, /^读文件\n\n## Tools \(text bridge\)/)
+      assert.equal(sent.messages.some((m) => m.content === "读文件"), false)
       assert.equal(sent.tools, undefined)
       assert.equal("tool_choice" in sent, false)
     },
