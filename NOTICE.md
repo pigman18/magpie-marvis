@@ -41,10 +41,25 @@
   - `packages/workbuddy`（https://github.com/magpie-community/plugins/tree/main/packages/workbuddy）：
     refresh 单飞 / 短回放结构（`src/refresh-lock.mjs`）
 
-## zhuweiyou/magpie-marvis（text-bridge 方案）
+## zhuweiyou/magpie-marvis（请求桥接方案与测试场景参考）
 
 - 来源：https://github.com/zhuweiyou/magpie-marvis 0.21.5（2027-01-02）
-- 吸收内容：`system="Hello"` 文本桥接的请求/响应改写方案、`<tool_call>` / DSML / 属性式标签 / schema 推断等解析逻辑与测试用例，以及设备请求闸门 `request-gate.mjs`、平滑流式 `tool-unpack-stream.mjs`、`tool-schema.mjs` 边界处理（落于本项目对应文件与测试）。上游接口规则变化后的方案切换、qimei 缓存/重试/冷却与复测由本项目完成。
+- 吸收内容：`system="Hello"` 文本桥接的请求改写方案、部分文本桥接测试场景，以及此前移植的设备请求闸门 `request-gate.mjs`、平滑流式 `tool-unpack-stream.mjs`、`tool-schema.mjs` 边界处理。当前响应解析器已改为下方通用 `text-call-parser`，不再以该项目的 `text-bridge` 实现为蓝本。
+
+## inboost-dev/agent-tool-parser（通用 text tool-call 解析）
+
+- 来源：https://github.com/inboost-dev/agent-tool-parser（Copyright (c) 2026 InBoost Team，MIT）
+- 吸收内容：解析流水线顺序与方言覆盖、cleaners 的 JSON 修复策略（单引号/尾逗号/Python 字面量/未转义引号/截断补全）、`StreamingToolParser` 事件模型、`allowed_tools`/参数归一与 Python 调用语法扫描思路；改写为 JS 落于 `src/marvis/text-call-parser.mjs` 与 `tests/text-call-parser.test.mjs`，并增加引号字面量保护、白名单护栏与流式增量透出。
+
+## yetone/magpie（`textcalls.go` 线上网关经验）
+
+- 来源：https://github.com/yetone/magpie（Copyright (c) 2026 yetone，MIT）
+- 吸收内容：流式扣留（标记前缀/引用字面量）、流式与整包统一救援、DSML 全角/半角竖线与命名空间 invoke、GLM `<arg_key>`、half-Hermes `<parameter>`、工具白名单与失败保留正文等护栏；改写为 JS 落于 `src/marvis/text-call-parser.mjs` 与 `src/marvis/text-bridge.mjs`。
+
+## 运行时 npm 依赖
+
+- `jsonrepair@3.15.0` — ISC，Copyright (c) 2020-2026 by Jos de Jong（https://github.com/josdejong/jsonrepair）。用于 `src/marvis/text-call-parser.mjs` 的 JSON 容错修复（含多余闭合括号、截断、非法转义等）。
+- `@inhuman.tools/tool-call-normalize@0.5.3` — MIT，Copyright 2026 Merkle Bonsai（https://github.com/here-build/inhuman-harness）。用于标准 Hermes / OpenAI 工具调用的归一化；其传递依赖 `entities@8.1.0`（BSD-2-Clause，Copyright (c) Felix Böhm）与 `@inhuman.tools/error-with-invariant@0.5.1`（MIT，Copyright 2026 Merkle Bonsai）随 npm 安装分发，完整许可正文见各自包内 LICENSE。
 
 ## MYCF711 自有 MIT 插件
 
@@ -121,3 +136,49 @@ SOFTWARE.
 Only the probe definitions and the harness adaptation are included. The
 fingerprint method notes, local measurements, and the request-throttling
 (`--delay`) / risk-abort additions are this project's own work.
+
+## jsonrepair — ISC notice
+
+Copyright (c) 2020-2026 by Jos de Jong
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND ISC DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
+AND FITNESS. IN NO EVENT SHALL ISC BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
+OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.
+
+## @inhuman.tools/tool-call-normalize — MIT notice
+
+Copyright 2026 Merkle Bonsai
+
+Licensed under the MIT License; full permission text is the same as the
+project's `LICENSE` and the dependency's `LICENSE` file.
+
+## Agent Tool Parser / magpie — MIT notices
+
+- Agent Tool Parser: Copyright (c) 2026 InBoost Team
+- magpie: Copyright (c) 2026 yetone
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

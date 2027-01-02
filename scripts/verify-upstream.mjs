@@ -51,7 +51,13 @@ function loadAuth(key) {
   return {
     access: v.access,
     uid: meta.openid,
-    metadata: { openid: meta.openid, guid: meta.guid, loginType: meta.loginType },
+    metadata: {
+      openid: meta.openid,
+      guid: meta.guid,
+      loginType: meta.loginType,
+      // NAS 账号（metadata.nas=true）需要 NAS 头；旧导入账号保持原样。
+      ...(meta.nas === true ? { nas: true, platform: meta.platform } : {}),
+    },
   }
 }
 

@@ -66,5 +66,9 @@
       "mode": "blocked",
       "text": ""
     }
+  },
+  "dependencies": {
+    "@inhuman.tools/tool-call-normalize": "0.5.3",
+    "jsonrepair": "3.15.0"
   }
 }
