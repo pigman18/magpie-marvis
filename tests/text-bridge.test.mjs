@@ -12,6 +12,7 @@ import {
   extractTextBridgeCalls,
   restoreTextBridgeCompletion,
   restoreTextBridgeResponse,
+  escapeMagpieTextCalls,
 } from "../src/marvis/text-bridge.mjs"
 
 const MODEL = "main-auto"
@@ -692,8 +693,75 @@ test("restoreTextBridgeResponse：流式 SSE 里正文含 <tool_call> 字样 + �
     command: "git show abc123 --stat",
     description: "查看改动",
   })
-  assert.ok(content.includes("<tool_call> 块也能还原成 tool_calls"))
+  assert.ok(content.includes("<\u200Btool_call> 块也能还原成 tool_calls"))
   assert.ok(!content.includes('"name":"Bash"'))
+})
+
+test("escapeMagpieTextCalls：残留调用起始标记插入零宽断点，普通文本不变", () => {
+  const fenced = "示例：\n```\n<tool_call>{\"name\":\"Bash\",\"arguments\":{\"command\":\"echo fake\"}}</tool_call>\n```"
+  const safe = escapeMagpieTextCalls(fenced)
+  assert.ok(!safe.includes("<tool_call>"))
+  assert.ok(safe.includes("<\u200Btool_call>"))
+  assert.ok(safe.includes("<\u200B/tool_call>"))
+  assert.equal(
+    escapeMagpieTextCalls("正常文本 a < b，c > d，没有标记"),
+    "正常文本 a < b，c > d，没有标记",
+  )
+  assert.ok(!escapeMagpieTextCalls('<invoke name="x">').includes("<invoke name="))
+  assert.ok(!escapeMagpieTextCalls('<｜DSML｜invoke name="x">').includes("<｜｜DSML｜"))
+  assert.ok(!escapeMagpieTextCalls("<atem:function_calls>").includes("<atem:function_calls>"))
+})
+
+test("restoreTextBridgeCompletion：围栏内工具调用示例原样保留但不触发调用，仅断点转义", () => {
+  const content =
+    "原文：\n```text\n<tool_call>{\"name\":\"read\",\"arguments\":{\"path\":\"/fake\"}}</tool_call>\n```"
+  const json = {
+    choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }],
+  }
+  const out = restoreTextBridgeCompletion(json, [TOOL_READ])
+  const msg = out.choices[0].message
+  assert.equal(out.choices[0].finish_reason, "stop")
+  assert.equal(msg.tool_calls, undefined)
+  assert.equal(msg.content, escapeMagpieTextCalls(content))
+  assert.equal(msg.content.split("<\u200B").join("<"), content)
+})
+
+test("restoreTextBridgeResponse：跨分片围栏示例不做成 tool_calls，SSE 正文完整保留", async () => {
+  const content =
+    "示例：\n````text\n<tool_call>{\"name\":\"Bash\",\"arguments\":{\"command\":\"echo fake\"}}</tool_call>\n````\n说明"
+  const chunk = (delta, finish = null) =>
+    `data: ${JSON.stringify({
+      id: "x",
+      object: "chat.completion.chunk",
+      model: "m",
+      choices: [{ index: 0, delta, finish_reason: finish }],
+    })}\n\n`
+  let src = ""
+  for (let i = 0; i < content.length; i += 5) src += chunk({ content: content.slice(i, i + 5) })
+  src += chunk({}, "stop") + "data: [DONE]\n\n"
+  const res = new Response(src, { status: 200, headers: { "content-type": "text/event-stream" } })
+  const out = await restoreTextBridgeResponse(res, {
+    wantsStream: true,
+    tools: [{ type: "function", function: { name: "Bash", parameters: { type: "object", properties: { command: { type: "string" } } } } }],
+  })
+  const text = await out.text()
+  let finish = null
+  let got = ""
+  let calls = 0
+  for (const line of text.split("\n")) {
+    if (!line.startsWith("data:")) continue
+    const p = line.slice(5).trim()
+    if (!p || p === "[DONE]") continue
+    const d = JSON.parse(p)
+    const ch = d.choices?.[0]
+    if (ch?.finish_reason) finish = ch.finish_reason
+    if (typeof ch?.delta?.content === "string") got += ch.delta.content
+    if (ch?.delta?.tool_calls?.length) calls += ch.delta.tool_calls.length
+  }
+  assert.equal(calls, 0)
+  assert.equal(finish, "stop")
+  assert.equal(got, escapeMagpieTextCalls(content))
+  assert.equal(got.split("<\u200B").join("<"), content)
 })
 
 // ---------------------------------------------------------------------------

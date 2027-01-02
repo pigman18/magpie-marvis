@@ -87,7 +87,9 @@ const TOOL_TAGS = [
 
 const DSML_PREFIX_RE = String.raw`(?:[|｜][\s|｜]*DSML[\s|｜]*\s*|[A-Za-z_][\w-]*:)`
 const INVOKE_TAG_RE = new RegExp(
-  String.raw`<\s*` + DSML_PREFIX_RE + String.raw`?(${TOOL_TAGS.join("|")})\b([^<>]*)>`,
+  String.raw`<\s*(?:` +
+    DSML_PREFIX_RE +
+    String.raw`)?(?:tool\s+)?(${TOOL_TAGS.join("|")})\b([^<>]*)>`,
   "gi",
 )
 const PARAM_TAG_RE = new RegExp(
@@ -106,12 +108,161 @@ export function stripOrphanCloseTags(text) {
     const before = src[m.index - 1]
     const after = src[m.index + m[0].length]
     const quoted = before === "'" || before === '"' || before === "`" || after === "'" || after === '"' || after === "`"
-    if (quoted) continue
+    if (quoted || isProtectedProsePos(src, m.index)) continue
+    const lineStart = Math.max(src.lastIndexOf("\n", m.index - 1) + 1, src.lastIndexOf("\r", m.index - 1) + 1)
+    const open = /<tool_call\b/i.exec(src.slice(lineStart, m.index))
+    if (open && isProtectedProsePos(src, lineStart + open.index)) continue
     out += src.slice(pos, m.index)
     pos = m.index + m[0].length
   }
   out += src.slice(pos)
   return out
+}
+
+// issue #41: model sometimes appends a semantically hallucinated closing tag
+// (e.g. </result_removed>) right after a successfully parsed tool block. Only
+// eat a tag that sits immediately after the block (whitespace only) and has no
+// matching open tag anywhere in the reply, so normal XML in prose is kept.
+const ORPHAN_CLOSE_TAIL_RE = /^(?:[ \t]*\r?\n){0,2}[ \t]*<\/([a-z][a-z0-9_]*)[ \t]*>/i
+
+function skipOrphanCloseTag(text, pos) {
+  for (;;) {
+    const m = ORPHAN_CLOSE_TAIL_RE.exec(text.slice(pos))
+    if (!m) return pos
+    const name = m[1]
+    const opens = (text.match(new RegExp("<" + name + "(?=[\\s>/])", "g")) ?? []).length
+    const closes = (text.match(new RegExp("</" + name + "[ \\t]*>", "gi")) ?? []).length
+    if (closes <= opens) return pos
+    pos += m[0].length
+  }
+}
+
+// Markdown fenced code blocks (``` / ~~~) in an assistant reply are almost
+// always prose examples, not executable tool calls. Mask them behind opaque
+// placeholders during tag/JSON extraction so quoted examples in untrusted
+// content cannot trigger tool execution; restore them verbatim afterwards.
+// Pure-JSON tool calls in a single fenced block are still accepted explicitly
+// in the JSON fallback path.
+function maskFencedBlocks(text) {
+  let blocks = []
+  let lineStart = 0
+  let open = null
+  while (lineStart <= text.length) {
+    let lineEnd = text.indexOf("\n", lineStart)
+    if (lineEnd < 0) lineEnd = text.length
+    const line = text.slice(lineStart, lineEnd)
+    if (!open) {
+      const m = /^[ \t]{0,3}(`{3,}|~{3,})/.exec(line)
+      if (m) open = { char: m[1][0], len: m[1].length, start: lineStart, kind: "fence" }
+    } else {
+      const m = /^[ \t]{0,3}(`{3,}|~{3,})[ \t]*\r?$/.exec(line)
+      if (m && m[1][0] === open.char && m[1].length >= open.len) {
+        const end = lineEnd < text.length ? lineEnd + 1 : lineEnd
+        blocks.push({ start: open.start, end, text: text.slice(open.start, end), kind: "fence" })
+        open = null
+      }
+    }
+    if (lineEnd >= text.length) break
+    lineStart = lineEnd + 1
+  }
+  if (open) {
+    blocks.push({ start: open.start, end: text.length, text: text.slice(open.start), kind: "fence" })
+  }
+  // Markdown indented code blocks (four spaces or a tab) are quoted text too;
+  // a model quoting an example this way must not trigger execution.
+  let runStart = -1
+  let runEnd = -1
+  const flushIndented = () => {
+    if (runStart >= 0) {
+      blocks.push({ start: runStart, end: runEnd, text: text.slice(runStart, runEnd), kind: "indented" })
+      runStart = -1
+      runEnd = -1
+    }
+  }
+  lineStart = 0
+  while (lineStart <= text.length) {
+    let lineEnd = text.indexOf("\n", lineStart)
+    if (lineEnd < 0) lineEnd = text.length
+    const line = text.slice(lineStart, lineEnd)
+    const insideFence = blocks.some((b) => b.kind === "fence" && lineStart >= b.start && lineStart < b.end)
+    if (insideFence) {
+      flushIndented()
+    } else {
+      const indented = /^(?: {4}|\t)/.test(line)
+      const blank = /^[ \t]*\r?$/.test(line)
+      if (indented && line.trim() !== "") {
+        if (runStart < 0) runStart = lineStart
+        runEnd = lineEnd < text.length ? lineEnd + 1 : lineEnd
+      } else if (!blank) {
+        flushIndented()
+      }
+    }
+    if (lineEnd >= text.length) break
+    lineStart = lineEnd + 1
+  }
+  flushIndented()
+  // HTML <pre>/<code> (and raw-text elements) also quote examples as text.
+  const htmlRe = /<(pre|code|textarea|script|style)\b[^>]*>/gi
+  let hm
+  while ((hm = htmlRe.exec(text))) {
+    if (isProtectedProsePos(text, hm.index)) continue
+    if (blocks.some((b) => hm.index >= b.start && hm.index < b.end)) continue
+    const tag = hm[1].toLowerCase()
+    const closeRe = new RegExp(`</${tag}\\s*>`, "gi")
+    closeRe.lastIndex = hm.index + hm[0].length
+    const cm = closeRe.exec(text)
+    const end = cm ? cm.index + cm[0].length : text.length
+    blocks.push({ start: hm.index, end, kind: "html" })
+  }
+  if (blocks.length === 0) return { masked: text, blocks: [] }
+  blocks.sort((a, b) => a.start - b.start)
+  const merged = []
+  for (const b of blocks) {
+    const last = merged[merged.length - 1]
+    if (last && b.start < last.end) {
+      last.end = Math.max(last.end, b.end)
+      if (last.kind !== b.kind) last.kind = "mixed"
+    } else {
+      merged.push({ start: b.start, end: b.end, kind: b.kind })
+    }
+  }
+  blocks = merged.map((b) => ({ ...b, text: text.slice(b.start, b.end) }))
+  let masked = ""
+  let pos = 0
+  blocks.forEach((b, i) => {
+    b.token = `\uE000FENCE${i}\uE001`
+    masked += text.slice(pos, b.start) + b.token
+    pos = b.end
+  })
+  masked += text.slice(pos)
+  return { masked, blocks }
+}
+
+function restoreFencedBlocks(text, blocks) {
+  if (!blocks.length) return text
+  let out = text
+  for (const b of blocks) out = out.split(b.token).join(b.text)
+  return out
+}
+
+function fencedBlockBody(blockText) {
+  const lines = blockText.split(/\r?\n/)
+  if (lines.length && /^[ \t]{0,3}(`{3,}|~{3,})/.test(lines[0])) lines.shift()
+  if (lines.length && /^[ \t]{0,3}(`{3,}|~{3,})[ \t]*\r?$/.test(lines[lines.length - 1])) lines.pop()
+  return lines.join("\n")
+}
+
+function insideInlineCode(text, pos) {
+  const lineStart = Math.max(text.lastIndexOf("\n", pos - 1) + 1, text.lastIndexOf("\r", pos - 1) + 1)
+  let inCode = false
+  for (let i = lineStart; i < pos; i += 1) {
+    if (text[i] !== "`") continue
+    let j = i
+    while (j < pos && text[j] === "`") j += 1
+    inCode = !inCode
+    i = j - 1
+  }
+  return inCode
 }
 
 function escapeRe(s) {
@@ -125,6 +276,30 @@ function isPlainObject(v) {
 function afterQuote(text, pos) {
   const ch = text[pos - 1]
   return ch === "'" || ch === '"' || ch === "`"
+}
+
+function isEscapedBackslash(text, pos) {
+  let n = 0
+  for (let i = pos - 1; i >= 0 && text[i] === "\\"; i -= 1) n += 1
+  return n % 2 === 1
+}
+
+// Markdown blockquote ("<tool_call>...", quoted history) and list item lines
+// ("- <tool_call>...", enumerated examples) are prose quoting a tag, not an
+// executable call. Real calls are written as bare blocks at line start.
+function isMarkdownQuotedLinePrefix(text, pos) {
+  const lineStart = Math.max(text.lastIndexOf("\n", pos - 1) + 1, text.lastIndexOf("\r", pos - 1) + 1)
+  const line = text.slice(lineStart, pos)
+  return /^[ \t]{0,3}>/.test(line) || /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+/.test(line)
+}
+
+function isProtectedProsePos(text, pos) {
+  return (
+    afterQuote(text, pos) ||
+    insideInlineCode(text, pos) ||
+    isEscapedBackslash(text, pos) ||
+    isMarkdownQuotedLinePrefix(text, pos)
+  )
 }
 
 function htmlUnescape(s) {
@@ -230,6 +405,136 @@ function escapeIllegalJsonStringEscapes(src) {
   return out
 }
 
+// Missing colon after an object key: `"arguments"{"command":...}`.
+// Only insert when the string is in key position (after `{` or `,`) and the
+// next non-space char is `{` or `[`; valid JSON never needs this rewrite.
+function insertMissingKeyColons(src) {
+  let out = ""
+  let lastSig = ""
+  let i = 0
+  while (i < src.length) {
+    const ch = src[i]
+    if (ch === '"') {
+      let j = i + 1
+      let esc = false
+      while (j < src.length) {
+        const c = src[j]
+        if (esc) esc = false
+        else if (c === "\\") esc = true
+        else if (c === '"') break
+        j += 1
+      }
+      if (j >= src.length) {
+        out += src.slice(i)
+        break
+      }
+      let k = j + 1
+      while (k < src.length && /\s/.test(src[k])) k += 1
+      const next = src[k]
+      out += src.slice(i, j + 1)
+      if ((lastSig === "{" || lastSig === ",") && (next === "{" || next === "[")) out += ":"
+      lastSig = '"'
+      i = j + 1
+      continue
+    }
+    out += ch
+    if (!/\s/.test(ch)) lastSig = ch
+    i += 1
+  }
+  return out
+}
+
+function isValidStructuralClosingQuote(chars, idx, isKey, inObject) {
+  let j = idx + 1
+  const n = chars.length
+  while (j < n && /\s/.test(chars[j])) j += 1
+  if (j >= n) return true
+  const next = chars[j]
+  if (isKey) return next === ":"
+  // Inside an object, `]` cannot close the value string; inside an array, `}`
+  // cannot. This keeps `grep -o '"jobId":"[^"]*"'` in a command intact.
+  if (next === "}") return inObject
+  if (next === "]") return !inObject
+  if (next === ",") {
+    if (!inObject) return true
+    let k = j + 1
+    while (k < n && /\s/.test(chars[k])) k += 1
+    if (k >= n) return true
+    if (chars[k] === "}" || chars[k] === "]") return true
+    if (chars[k] === '"') {
+      let q = k + 1
+      let esc = false
+      while (q < n) {
+        if (esc) esc = false
+        else if (chars[q] === "\\") esc = true
+        else if (chars[q] === '"') break
+        q += 1
+      }
+      if (q < n) {
+        let c = q + 1
+        while (c < n && /\s/.test(chars[c])) c += 1
+        if (chars[c] === ":") return true
+      }
+    }
+    return false
+  }
+  return false
+}
+
+// Fallback for models that emit unescaped quotes inside JSON string values
+// (e.g. shell commands with `grep -o '"id":"..."'`). Only runs after
+// JSON.parse and jsonrepair have both failed.
+function repairStrayQuotes(src) {
+  try {
+    JSON.parse(src)
+    return src
+  } catch { /* repair */ }
+  const chars = [...src]
+  let out = ""
+  let inString = false
+  let isKey = false
+  let expectKey = false
+  const stack = []
+  for (let i = 0; i < chars.length; i += 1) {
+    const c = chars[i]
+    if (!inString) {
+      if (c === "{") { stack.push("{"); expectKey = true; out += c }
+      else if (c === "[") { stack.push("["); expectKey = false; out += c }
+      else if (c === "}") { if (stack[stack.length - 1] === "{") stack.pop(); expectKey = false; out += c }
+      else if (c === "]") { if (stack[stack.length - 1] === "[") stack.pop(); expectKey = false; out += c }
+      else if (c === ":") { expectKey = false; out += c }
+      else if (c === ",") { if (stack[stack.length - 1] === "{") expectKey = true; out += c }
+      else if (c === '"') {
+        inString = true
+        isKey = Boolean(stack.length && stack[stack.length - 1] === "{" && expectKey)
+        out += c
+      } else out += c
+      continue
+    }
+    if (c === "\\") {
+      out += "\\"
+      if (i + 1 < chars.length) {
+        i += 1
+        out += chars[i]
+      }
+      continue
+    }
+    if (c === '"') {
+      const inObject = stack[stack.length - 1] === "{"
+      if (isValidStructuralClosingQuote(chars, i, isKey, inObject)) {
+        inString = false
+        if (isKey) expectKey = false
+        out += '"'
+      } else {
+        out += '\\"'
+      }
+      continue
+    }
+    out += c
+  }
+  return out
+}
+
 export function safeJsonLoads(raw, fallback = undefined) {
   if (typeof raw !== "string") return fallback
   const s = raw.trim()
@@ -245,6 +550,20 @@ export function safeJsonLoads(raw, fallback = undefined) {
   for (const candidate of candidates) {
     try {
       return JSON.parse(jsonrepair(candidate))
+    } catch { /* try next */ }
+  }
+  // Structural fallback: missing key colon + stray unescaped quotes, then
+  // illegal escape/truncation cleanup.
+  const structurally = escapeIllegalJsonStringEscapes(
+    repairStrayQuotes(insertMissingKeyColons(s)),
+  )
+  for (const candidate of [
+    structurally,
+    normalizeTruncatedJsonPrefix(structurally),
+    completeTruncatedJson(structurally),
+  ]) {
+    try {
+      return JSON.parse(candidate)
     } catch { /* try next */ }
   }
   return fallback
@@ -794,7 +1113,7 @@ function extractInvokeStyle(text, calls, reg) {
       searchFrom = open + 1
       continue
     }
-    if (afterQuote(text, open)) {
+    if (isProtectedProsePos(text, open)) {
       searchFrom = open + 1
       continue
     }
@@ -804,13 +1123,15 @@ function extractInvokeStyle(text, calls, reg) {
     const tagName = tag
     const isNamespaced = /^[^<]*[A-Za-z_][\w-]*:/.test(fullTag.replace(/^<\s*/, ""))
     const closeRe = new RegExp(
-      String.raw`<\/\s*(?:[|｜][\s|｜]*DSML[\s|｜]*\s*|[A-Za-z_][\w-]*:)?` + escapeRe(tagName) + String.raw`\b[^<>]*>`,
+      String.raw`<\/\s*(?:[|｜][\s|｜]*DSML[\s|｜]*\s*|[A-Za-z_][\w-]*:)?(?:tool\s+)?` + escapeRe(tagName) + String.raw`\b[^<>]*>`,
       "gi",
     )
     closeRe.lastIndex = open + fullTag.length
     const closeM = closeRe.exec(text)
     const nextOpenRe = new RegExp(
-      String.raw`<\s*` + DSML_PREFIX_RE + String.raw`?(?:${TOOL_TAGS.join("|")}|tool_call|tool_calls)\b[^<>]*>`,
+      String.raw`<\s*(?:` +
+        DSML_PREFIX_RE +
+        String.raw`)?(?:tool\s+)?(?:${TOOL_TAGS.join("|")}|tool_call|tool_calls)\b[^<>]*>`,
       "gi",
     )
     nextOpenRe.lastIndex = open + fullTag.length
@@ -849,8 +1170,8 @@ function extractInvokeStyle(text, calls, reg) {
     if (call) {
       out += text.slice(pos, open)
       calls.push(call)
-      pos = end
-      searchFrom = end
+      pos = skipOrphanCloseTag(text, end)
+      searchFrom = pos
       changed = true
     } else {
       searchFrom = open + 1
@@ -915,17 +1236,40 @@ function parseToolCallBody(content, attrsName, reg, opts = {}) {
   // 2) Hermes / OpenAI-style JSON object
   if (body.startsWith("{")) {
     const end = scanJsonObjectEnd(body, 0)
-    const truncated = end < 0
-    const closingTag = truncated ? findClosingToolCallTag(body) : null
-    const candidateRaw = truncated
+    let truncated = end < 0
+    let closingTag = truncated ? findClosingToolCallTag(body) : null
+    let candidateRaw = truncated
       ? closingTag
         ? body.slice(0, closingTag.index)
         : body
       : body.slice(0, end)
-    const truncatedEnd = truncated ? (closingTag ? closingTag.index + closingTag.length : body.length) : end
+    let truncatedEnd = truncated ? (closingTag ? closingTag.index + closingTag.length : body.length) : end
     let parsed = safeJsonLoads(candidateRaw, undefined)
     if (parsed === undefined && truncated) {
       parsed = safeJsonLoads(completeTruncatedJson(candidateRaw), undefined)
+    }
+    if (parsed === undefined) {
+      // The quote-insensitive scanner can stop at a stray quote inside a
+      // malformed command string. Retry the whole payload (minus a trailing
+      // real closing tag) before giving up.
+      const closeIdx = body.search(/<\/tool_call\s*>/i)
+      const retryRaw = closeIdx >= 0 ? body.slice(0, closeIdx) : body
+      if (retryRaw !== candidateRaw) {
+        const retry = safeJsonLoads(retryRaw, undefined)
+        if (isPlainObject(retry)) {
+          parsed = retry
+          candidateRaw = retryRaw
+          truncated = true
+          if (closeIdx >= 0) {
+            const m = /^<\/tool_call\s*>/i.exec(body.slice(closeIdx))
+            closingTag = { index: closeIdx, length: m ? m[0].length : 0 }
+            truncatedEnd = closeIdx + (m ? m[0].length : 0)
+          } else {
+            closingTag = null
+            truncatedEnd = body.length
+          }
+        }
+      }
     }
     if (isPlainObject(parsed)) {
       let afterLen = end > 0 ? end : candidateRaw.length
@@ -1052,10 +1396,48 @@ function findNextToolCallOpen(text, from) {
   re.lastIndex = from
   let m
   while ((m = re.exec(text))) {
-    if (afterQuote(text, m.index)) continue
+    if (isProtectedProsePos(text, m.index)) continue
     return { index: m.index, match: m[0], attrs: m[0].replace(/^<tool_call\b/i, "").replace(/>$/, "") }
   }
   return null
+}
+
+function parseTagAttributePairs(attrs) {
+  const out = []
+  const re = /([A-Za-z_][\w:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+))/g
+  let m
+  while ((m = re.exec(attrs))) out.push([m[1], m[2] ?? m[3] ?? m[4] ?? ""])
+  return out
+}
+
+function extractAttributePayloadCall(attrs, attrsName, reg, bodyRest) {
+  if (!attrs) return null
+  const closeM = /^\s*<\/tool_call\s*>/i.exec(bodyRest)
+  const restTrim = bodyRest.replace(/^\s+/, "")
+  if (!closeM && restTrim !== "" && !/^<tool_call\b/i.test(restTrim)) return null
+  const pairs = parseTagAttributePairs(attrs)
+  const meta = new Set(["name", "tool", "tool_name", "function", "type", "id"])
+  const args = {}
+  let hasArg = false
+  for (const [key, raw] of pairs) {
+    if (meta.has(key.toLowerCase())) continue
+    hasArg = true
+    if (WRAPPER_ARG_KEYS.includes(key)) {
+      let parsed = safeJsonLoads(raw, undefined)
+      if (typeof parsed === "string") parsed = safeJsonLoads(parsed, undefined)
+      if (isPlainObject(parsed)) {
+        Object.assign(args, parsed)
+        continue
+      }
+    }
+    args[key] = raw
+  }
+  if (!hasArg) return null
+  if (!attrsName) return null
+  const call = makeCall(attrsName, args, reg, { hintName: attrsName })
+  if (!call) return null
+  const consumed = closeM ? closeM[0].length : 0
+  return { call, consumed }
 }
 
 function extractToolCallBlocks(text, calls, reg) {
@@ -1069,6 +1451,14 @@ function extractToolCallBlocks(text, calls, reg) {
     const contentStart = open + found.match.length
     const attrsName = attrValue(found.attrs, "name") || attrValue(found.attrs, "tool") || attrValue(found.attrs, "tool_name") || ""
     const bodyRest = text.slice(contentStart)
+    const attrCall = extractAttributePayloadCall(found.attrs, attrsName, reg, bodyRest)
+    if (attrCall) {
+      out += text.slice(pos, open)
+      calls.push(attrCall.call)
+      pos = skipOrphanCloseTag(text, contentStart + attrCall.consumed)
+      search = pos
+      continue
+    }
     const parsed = parseToolCallBody(bodyRest, attrsName, reg)
     if (!parsed || parsed.invalid) {
       search = open + 1
@@ -1082,7 +1472,7 @@ function extractToolCallBlocks(text, calls, reg) {
     }
     out += text.slice(pos, open)
     calls.push(...newCalls)
-    pos = contentStart + consumed
+    pos = skipOrphanCloseTag(text, contentStart + consumed)
     search = pos
   }
   if (pos === 0) return text
@@ -1608,17 +1998,103 @@ function extractReact(text, calls, reg) {
   })
 }
 
+const LOOSE_PARAM_RE = /<parameter\b([^<>]*)>([\s\S]*?)<\/parameter\s*>/gi
+
+// issue #54 form 2: bare <parameter name="arguments">…</parameter>
+// <parameter name="name">Read</parameter> without a tool_call / invoke / DSML
+// wrapper. Consecutive parameter elements form one call; requires a known tool
+// name (or an explicit arguments/args/input/parameters key when no tool list
+// is available) to avoid eating ordinary XML examples in prose.
+function extractBareParameterCalls(text, calls, reg) {
+  if (!/<parameter\b/i.test(text)) return text
+  const matches = []
+  LOOSE_PARAM_RE.lastIndex = 0
+  let m
+  while ((m = LOOSE_PARAM_RE.exec(text))) {
+    matches.push({ start: m.index, end: m.index + m[0].length, attrs: m[1], value: m[2] })
+  }
+  if (matches.length === 0) return text
+  const groups = []
+  for (const item of matches) {
+    const last = groups[groups.length - 1]
+    if (last && /^\s*$/.test(text.slice(last.end, item.start))) {
+      last.end = item.end
+      last.parts.push(item)
+    } else {
+      groups.push({ start: item.start, end: item.end, parts: [item] })
+    }
+  }
+  let out = ""
+  let last = 0
+  let changed = false
+  for (const group of groups) {
+    const parts = group.parts.map((p) => ({
+      name: (attrValue(p.attrs, "name") || attrValue(p.attrs, "key") || "").trim().toLowerCase(),
+      attrs: p.attrs,
+      value: p.value,
+    }))
+    const namePart = parts.find((p) => p.name === "name")
+    if (!namePart) continue
+    const rawName = cleanParamVal(namePart.value, false).trim()
+    if (!rawName) continue
+    const resolved = resolveToolName(rawName, reg)
+    if (!resolved) continue
+    const hasWrapper = parts.some((p) => WRAPPER_ARG_KEYS.includes(p.name))
+    if (!reg.allowed && !hasWrapper) continue
+    const args = {}
+    for (const p of parts) {
+      if (!p.name || p.name === "name") continue
+      const isString = /\bstring\s*=\s*["']?true["']?/i.test(p.attrs || "")
+      const isCode = CODE_PARAM_KEYS.has(p.name)
+      let val = cleanParamVal(p.value, isCode)
+      if (WRAPPER_ARG_KEYS.includes(p.name)) {
+        let parsed = safeJsonLoads(val, undefined)
+        if (typeof parsed === "string") parsed = safeJsonLoads(parsed, undefined)
+        if (isPlainObject(parsed)) {
+          Object.assign(args, parsed)
+          continue
+        }
+      }
+      if (!isString && !isCode) {
+        const trimmed = val.trim()
+        if (
+          trimmed.startsWith("{") ||
+          trimmed.startsWith("[") ||
+          trimmed === "true" ||
+          trimmed === "false" ||
+          trimmed === "null" ||
+          /^-?\d+(?:\.\d+)?$/.test(trimmed)
+        ) {
+          const parsed = safeJsonLoads(trimmed, undefined)
+          if (parsed !== undefined) val = parsed
+        }
+      }
+      args[p.name] = val
+    }
+    const call = makeCall(resolved, args, reg, { hintName: resolved })
+    if (!call) continue
+    calls.push(call)
+    out += text.slice(last, group.start)
+    last = group.end
+    changed = true
+  }
+  if (!changed) return text
+  return out + text.slice(last)
+}
+
 function stripLeftoverTags(text) {
   let out = text
   // DSML tags and known wrappers are noise once calls have been lifted out.
-  out = out.replace(/<\s*\/?\s*[|｜][\s|｜]*DSML[\s|｜]*[^>]*>/gi, "")
+  out = out.replace(/<\s*\/?\s*[|｜][\s|｜]*DSML[\s|｜]*[^>]*>/gi, (m, offset, whole) =>
+    isProtectedProsePos(whole, offset) || insideQuotedLine(whole, offset) ? m : "",
+  )
   out = out.replace(
     /<\/?\s*(?:[A-Za-z_][\w-]*:function_calls|function_calls|(?:[A-Za-z_][\w-]*:)?minimax:tool_calls?|[A-Za-z_][\w-]*:(?:tool_calls?|invoke|tool_use))\b[^<>]*>/gi,
-    (m, offset, whole) => (afterQuote(whole, offset) || insideQuotedLine(whole, offset) ? m : ""),
+    (m, offset, whole) => (isProtectedProsePos(whole, offset) || insideQuotedLine(whole, offset) ? m : ""),
   )
   out = out.replace(
     /<[|｜][^<>]*(?:tool[▁_\s]*(?:calls?[▁_\s]*)?(?:begin|end|sep)|eot[▁_\s]*id|eom[▁_\s]*id)[|｜]?[^<>]*>/gi,
-    (m, offset, whole) => (afterQuote(whole, offset) || insideQuotedLine(whole, offset) ? m : ""),
+    (m, offset, whole) => (isProtectedProsePos(whole, offset) || insideQuotedLine(whole, offset) ? m : ""),
   )
   out = stripOrphanCloseTags(out)
   return out
@@ -1646,17 +2122,27 @@ function isLibrarySafeHermes(text) {
   let m
   let opens = 0
   while ((m = openRe.exec(text))) {
-    if (afterQuote(text, m.index) || insideQuotedLine(text, m.index)) return false
+    if (isProtectedProsePos(text, m.index) || insideQuotedLine(text, m.index)) return false
     if (!/^<tool_call\s*>$/i.test(m[0])) return false
     opens += 1
   }
   const closes = (text.match(/<\/tool_call\s*>/gi) ?? []).length
-  return opens > 0 && opens === closes
+  if (opens === 0 || opens !== closes) return false
+  // Let the local extractor handle hallucinated closing tags after a block.
+  for (const m of text.matchAll(/<\/tool_call\s*>/gi)) {
+    const end = m.index + m[0].length
+    if (skipOrphanCloseTag(text, end) !== end) return false
+  }
+  return true
 }
 
 function extractWithLibrary(text, registry) {
   if (registry.byName.size === 0) return null
   if (!isLibrarySafeHermes(text)) return null
+  // The library feeds body JSON straight to jsonrepair, which silently drops
+  // illegal backslashes (e.g. `E:\docs`, regex `\s`). Let the local path handle
+  // those so literal backslashes are preserved.
+  if (escapeIllegalJsonStringEscapes(text) !== text) return null
   const libTools = [...registry.byName.values()].map((name) => {
     const schema = registry.schemas.get(name)
     return schema ? { name, parameters: schema } : { name }
@@ -1697,8 +2183,10 @@ function extractWithLibrary(text, registry) {
 export function extractTextToolCalls(input, tools = null, options = {}) {
   const registry = buildToolRegistry(tools)
   const original = String(input ?? "")
+  const fence = maskFencedBlocks(original)
+  const hasFences = fence.blocks.length > 0
 
-  if (options.useLibrary !== false) {
+  if (options.useLibrary !== false && !hasFences) {
     const viaLibrary = extractWithLibrary(original, registry)
     if (viaLibrary) {
       return { text: stripLeftoverTags(viaLibrary.text).trim(), calls: viaLibrary.calls }
@@ -1706,7 +2194,7 @@ export function extractTextToolCalls(input, tools = null, options = {}) {
   }
 
   const calls = []
-  let text = original
+  let text = fence.masked
   let changed = false
 
   const run = (fn) => {
@@ -1735,11 +2223,32 @@ export function extractTextToolCalls(input, tools = null, options = {}) {
   run((t) => extractMistral(t, calls, registry))
   run((t) => extractLlamaPythonTag(t, calls, registry))
 
+  // 5b. Bare <parameter> groups without tool_call / invoke / DSML wrappers
+  run((t) => extractBareParameterCalls(t, calls, registry))
+
   // 6. JSON fallback only when no explicit dialect matched. If the reply
   // contains a <tool_call> block that was rejected (e.g. non-JSON junk before
   // its close tag), don't salvage an inner JSON object out of that block.
   if (calls.length === 0 && !/<tool_call\b/i.test(text)) {
-    run((t) => extractJsonFallback(t, calls, registry))
+    // Fenced blocks were masked for tag extraction; accept only a pure-JSON
+    // tool-call body inside a fence (markdown JSON examples / explanations
+    // containing tags stay inert).
+    if (hasFences) {
+      for (const block of fence.blocks) {
+        if (block.kind !== "fence") continue
+        const body = fencedBlockBody(block.text).trim()
+        if (!body.startsWith("{") && !body.startsWith("[")) continue
+        const parsed = safeJsonLoads(body, undefined)
+        if (parsed === undefined) continue
+        const extracted = extractCallFromValue(parsed, registry, { allowInfer: true })
+        if (extracted.length === 0) continue
+        calls.push(...extracted)
+        text = text.split(block.token).join("")
+        changed = true
+        break
+      }
+    }
+    if (calls.length === 0) run((t) => extractJsonFallback(t, calls, registry))
   }
 
   // 7. Python call syntax fallback.
@@ -1768,9 +2277,11 @@ export function extractTextToolCalls(input, tools = null, options = {}) {
   }
 
   // Always strip orphan close tags / leftover DSML wrapper noise (same as bridge semantics).
-  const stripped = stripLeftoverTags(text)
-  if (stripped !== original) changed = true
-  text = stripped.trim()
+  // Restore fenced blocks after stripping so code examples stay byte-identical.
+  const strippedMasked = stripLeftoverTags(text)
+  const restored = restoreFencedBlocks(strippedMasked, fence.blocks)
+  if (restored !== original) changed = true
+  text = restored.trim()
 
   return { text, calls }
 }
@@ -1785,11 +2296,27 @@ const STREAM_MARKERS = [
   "<tool_call", "<tool_calls", "<invoke", "<function_calls", "<tool_use", "<ant_tool_use",
   "<minimax:tool_call", "<|DSML|", "<｜DSML｜", "<|dsml|", "<|action_name|>", "<|action_start|>",
   "<|python_tag|>", "[TOOL_CALLS]", "[TOOL_CALL]", "✿FUNCTION✿", "✿ARGS✿", "<tool_name>", "<function_name>",
-  "Action:",
+  "<parameter", "Action:",
 ]
 
-function findStreamCallStart(text) {
+function makeStreamSkipChecker(text, raw, baseOffset) {
+  const source = raw ?? text
+  const base = baseOffset ?? 0
+  let fenceBlocks = null
+  return (idx) => {
+    const abs = base + idx
+    if (isProtectedProsePos(source, abs)) return true
+    if (!fenceBlocks) fenceBlocks = maskFencedBlocks(source).blocks
+    for (const b of fenceBlocks) {
+      if (abs >= b.start && abs < b.end) return true
+    }
+    return false
+  }
+}
+
+function findStreamCallStart(text, raw = null, baseOffset = 0) {
   let best = -1
+  const skip = makeStreamSkipChecker(text, raw, baseOffset)
   const lower = text.toLowerCase()
   for (const marker of STREAM_MARKERS) {
     const needle = marker.toLowerCase()
@@ -1797,7 +2324,7 @@ function findStreamCallStart(text) {
     while (from < lower.length) {
       const idx = lower.indexOf(needle, from)
       if (idx < 0) break
-      if (afterQuote(text, idx)) { from = idx + 1; continue }
+      if (skip(idx)) { from = idx + 1; continue }
       if (marker === "Action:" && !/(?:^|\n)\s*$/.test(text.slice(0, idx))) { from = idx + 1; continue }
       if (best < 0 || idx < best) best = idx
       break
@@ -1807,11 +2334,11 @@ function findStreamCallStart(text) {
   const dsmlRe = /<\s*[|｜][\s|｜]*DSML[\s|｜]*/gi
   let m
   while ((m = dsmlRe.exec(text))) {
-    if (!afterQuote(text, m.index) && (best < 0 || m.index < best)) best = m.index
+    if (!skip(m.index) && (best < 0 || m.index < best)) best = m.index
   }
   const nsRe = /<\s*[A-Za-z_][\w-]*:(?:invoke|tool_use|function_calls)\b/gi
   while ((m = nsRe.exec(text))) {
-    if (!afterQuote(text, m.index) && (best < 0 || m.index < best)) best = m.index
+    if (!skip(m.index) && (best < 0 || m.index < best)) best = m.index
   }
   return best
 }
@@ -1851,6 +2378,7 @@ export class StreamingTextCallParser {
     this.options = options
     this.pending = ""
     this.held = ""
+    this.raw = ""
     this.holding = false
     this.finished = false
   }
@@ -1858,6 +2386,7 @@ export class StreamingTextCallParser {
   reset() {
     this.pending = ""
     this.held = ""
+    this.raw = ""
     this.holding = false
     this.finished = false
   }
@@ -1867,12 +2396,14 @@ export class StreamingTextCallParser {
     const events = []
     const s = String(chunk ?? "")
     if (!s) return events
+    this.raw += s
     if (this.holding) {
       this.held += s
       return events
     }
     this.pending += s
-    const at = findStreamCallStart(this.pending)
+    const baseOffset = this.raw.length - this.pending.length
+    const at = findStreamCallStart(this.pending, this.raw, baseOffset)
     if (at >= 0) {
       if (at > 0) events.push({ type: "text", text: this.pending.slice(0, at) })
       this.held = this.pending.slice(at)
