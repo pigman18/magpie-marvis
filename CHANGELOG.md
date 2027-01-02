@@ -3,6 +3,15 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 每个版本一节，一条一行。
 
+## 0.7.2 — 2027-01-02
+
+**自动发布**
+
+- fix(loader): include plugin version in diagnostics and update stale Hello wording
+- docs: add tool-call bridge research and upstream protocol notes
+- chore: remove project license file and metadata
+- docs(changelog): write formal 0.7.1 release notes
+
 ## 0.7.1 — 2027-01-02
 
 **修复混合格式工具调用漏入正文**
