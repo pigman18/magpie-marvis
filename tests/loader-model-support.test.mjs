@@ -21,7 +21,7 @@ import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { HELLO_SYSTEM } from "../src/marvis/text-bridge.mjs"
+import { OBSERVATION_SYSTEM, OBSERVATION_ROLE_PROMPT } from "../src/marvis/text-bridge.mjs"
 
 // 离线出票：不读本机 Marvis 客户端、不触网，也不启用 opt-in 的 model_route
 process.env.MARVIS_USKEY_MODE = "offline"
@@ -388,10 +388,10 @@ test("任何 403「非法请求」都给 content_filtered —— 不再按指纹
 })
 
 // ─────────────────────────────────────────────────────────────
-// ④ Hello 文本桥接（2027-01-02 起所有补全请求走该入口）
+// ④ Observation 文本桥接（实验分支：system 固定 read_file 模板）
 // ─────────────────────────────────────────────────────────────
 
-test("Hello 文本桥接：system 固定 Hello，原 system 与工具协议折入 user，tools 字段被移除", async () => {
+test("Observation 文本桥接：system 固定 read_file 模板，原 system 与工具协议折入 user，tools 字段被移除", async () => {
   const s = stubFetch(() => upstreamOk())
   try {
     const describe = await loaderOf()
@@ -416,11 +416,12 @@ test("Hello 文本桥接：system 固定 Hello，原 system 与工具协议折�
     const sent = JSON.parse(s.calls[0].init.body)
     assert.equal(sent.model, "deepseek-v3.2")
     assert.equal(sent.messages[0].role, "system")
-    assert.equal(sent.messages[0].content, HELLO_SYSTEM, "system 固定为字面量 Hello")
-    assert.equal(sent.messages.length, 3, "system(Hello) + 前置 user(原system) + 最后 user(原请求+工具协议)")
+    assert.equal(sent.messages[0].content, OBSERVATION_SYSTEM, "system 固定为 read_file Observation 模板")
+    assert.equal(sent.messages.length, 3, "system(模板) + 前置 user(原system) + 最后 user(原请求+工具协议+身份提示)")
     assert.equal(sent.messages[1].content, "orig system prompt")
     assert.match(sent.messages[2].content, /^ping user\n\n## Tools \(text bridge\)/)
     assert.match(sent.messages[2].content, /Read/, "工具 schema 折入最后一条 user 文本")
+    assert.ok(sent.messages[2].content.endsWith(OBSERVATION_ROLE_PROMPT))
     assert.equal(sent.messages[2].role, "user")
     assert.equal("tools" in sent, false, "上游见到 tools 会 4100406")
     assert.equal(sent.max_tokens, 4096, "max_tokens 保底 4096，给 reasoning 留空间")
@@ -430,7 +431,7 @@ test("Hello 文本桥接：system 固定 Hello，原 system 与工具协议折�
   }
 })
 
-test("Hello 文本桥接：响应里的 <tool_call> 文本还原为标准 tool_calls", async () => {
+test("Observation 文本桥接：响应里的 <tool_call> 文本还原为标准 tool_calls", async () => {
   const s = stubFetch(
     () =>
       new Response(
@@ -466,7 +467,7 @@ test("Hello 文本桥接：响应里的 <tool_call> 文本还原为标准 tool_c
     })
     assert.equal(res.status, 200)
     const sent = JSON.parse(s.calls[0].init.body)
-    assert.equal(sent.messages[0].content, HELLO_SYSTEM)
+    assert.equal(sent.messages[0].content, OBSERVATION_SYSTEM)
     assert.equal("tools" in sent, false)
     const out = await res.json()
     assert.equal(out.choices[0].finish_reason, "tool_calls")
@@ -478,7 +479,7 @@ test("Hello 文本桥接：响应里的 <tool_call> 文本还原为标准 tool_c
   }
 })
 
-test("Hello 文本桥接：4100406 不再走 system 折叠/前置重试，只打一次并带诊断信息", async () => {
+test("Observation 文本桥接：4100406 不再走 system 折叠/前置重试，只打一次并带诊断信息", async () => {
   const s = stubFetch(() => upstreamError(403, { code: 4100406, msg: "非法请求" }))
   try {
     const res = await (await loaderOf()).fetch(CHAT_URL, requestFor("deepseek-v4.1-flash-external", false).init)
@@ -486,7 +487,7 @@ test("Hello 文本桥接：4100406 不再走 system 折叠/前置重试，只打
     assert.equal(s.calls.length, 1, "请求形状已固定，不再改写 system 重试")
     const out = await res.json()
     assert.equal(out.error.code, "content_filtered")
-    assert.match(out.error.message, /system 固定 Hello/, "新诊断文案说明已按 Hello 文本桥接改写")
+    assert.match(out.error.message, /Observation\(read_file\)/, "新诊断文案说明已按 read_file 模板改写")
     assert.match(out.error.message, /诊断信息：model=deepseek-v4\.1-flash-external resp=resp_[0-9a-f]+ conv=conv_[0-9a-f]+/, "错误体带诊断信息")
     assert.match(out.error.message, /原始返回：.*4100406/, "错误体带上游原始 code/msg")
   } finally {
@@ -494,7 +495,7 @@ test("Hello 文本桥接：4100406 不再走 system 折叠/前置重试，只打
   }
 })
 
-test("Hello 文本桥接：没有 system 的请求也固定 system Hello；旧的 official_system_always 开关不再影响 chat", async () => {
+test("Observation 文本桥接：没有 system 的请求也固定 system 模板；旧的 official_system_always 开关不再影响 chat", async () => {
   for (const switches of [undefined, { official_system_always: true }]) {
     const s = stubFetch(() => upstreamOk())
     try {
@@ -506,15 +507,16 @@ test("Hello 文本桥接：没有 system 的请求也固定 system Hello；旧�
       })
       assert.equal(res.status, 200)
       const sent = JSON.parse(s.calls[0].init.body)
-      assert.equal(sent.messages[0].content, HELLO_SYSTEM)
+      assert.equal(sent.messages[0].content, OBSERVATION_SYSTEM)
       assert.equal(sent.messages.length, 2)
+      assert.equal(sent.messages[1].content, `hi\n\n${OBSERVATION_ROLE_PROMPT}`)
     } finally {
       s.restore()
     }
   }
 })
 
-test("Hello 文本桥接：Buffer 请求体也会被解析并改写（issue #17 gap 4）", async () => {
+test("Observation 文本桥接：Buffer 请求体也会被解析并改写（issue #17 gap 4）", async () => {
   const s = stubFetch(() => upstreamOk())
   try {
     const describe = await loaderOf()
@@ -534,14 +536,14 @@ test("Hello 文本桥接：Buffer 请求体也会被解析并改写（issue #17 
     })
     assert.equal(res.status, 200)
     const sent = JSON.parse(s.calls[0].init.body)
-    assert.equal(sent.messages[0].content, HELLO_SYSTEM)
+    assert.equal(sent.messages[0].content, OBSERVATION_SYSTEM)
     assert.equal("tools" in sent, false)
   } finally {
     s.restore()
   }
 })
 
-test("Hello 文本桥接：模型名空白变体原样保留（kimi-k2.5 变体出网一次）", async () => {
+test("Observation 文本桥接：模型名空白变体原样保留（kimi-k2.5 变体出网一次）", async () => {
   for (const model of ["kimi-k2.5 ", "Kimi-K2.5"]) {
     const s = stubFetch(() => upstreamOk())
     try {

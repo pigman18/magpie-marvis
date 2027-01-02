@@ -45,12 +45,12 @@ const AUTH_EXPIRED = /4100403|登录态过期|未登录/
  * 上游 403「非法请求」的统一提示（本插件自己的文案，不发给上游）。
  *
  * 2027-01-02 实测：`/v1/chat/completions` 拒绝任何非空 `tools` 字段，`system` 只放行
- * 字面量 "Hello" 或完整官方模板。插件已按此改写（system 固定 Hello、tools 折成文本、
- * 请求体不带 tools）；仍然 403 4100406 说明上游规则又变了或本次上下文触发了内容拦截。
+ * 完整官方模板（当前实验分支使用 read_file Observation 模板）。插件已按此改写
+ * （tools 折成文本、请求体不带 tools）；仍然 403 4100406 说明上游规则又变了或本次上下文触发了内容拦截。
  */
 const CONTENT_FILTER_HINT =
   "上游拒绝了本次请求（403 / 4100406 非法请求，不是密钥或登录问题）。" +
-  "插件已按当前规则改写（system 固定 Hello、工具定义折成文本、tools 已移除）；" +
+  "插件已按当前规则改写（system 固定官方 Observation(read_file) 模板、工具定义折成文本、tools 已移除）；" +
   "仍然 403 可能是上游规则又变了，或本次上下文触发了内容拦截。" +
   "请把本错误里的诊断信息带到 https://github.com/pigman18/magpie-marvis 反馈。"
 
