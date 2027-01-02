@@ -472,3 +472,411 @@ test("restoreTextBridgeResponse：SSE 普通正文在 finish 前就增量透出�
   assert.match(content, /先输出正文/)
   assert.ok(!content.includes("<arg_key>"))
 })
+
+// ---------------------------------------------------------------------------
+// zhuweiyou/magpie-marvis issue regressions (#54 / #50 / #41 / #35)
+// ---------------------------------------------------------------------------
+
+const ZW_PWSH_TOOL = {
+  type: "function",
+  function: {
+    name: "pwsh",
+    parameters: {
+      type: "object",
+      properties: { command: { type: "string" }, description: { type: "string" } },
+      required: ["command"],
+    },
+  },
+}
+const ZW_READ_TOOL = {
+  type: "function",
+  function: {
+    name: "Read",
+    parameters: {
+      type: "object",
+      properties: { file_path: { type: "string" }, limit: { type: "number" }, offset: { type: "number" } },
+      required: ["file_path"],
+    },
+  },
+}
+const ZW_GREP_TOOL = {
+  type: "function",
+  function: {
+    name: "grep",
+    parameters: { type: "object", properties: { pattern: { type: "string" }, path: { type: "string" } } },
+  },
+}
+
+test("issue #54-1：arguments 键缺冒号 + 裸引号命令也能还原", () => {
+  const src =
+    '<tool_call>{"name":"Bash","arguments"{"command":"cd F:/code/demo && for i in $(seq 1 150); do line="$(date +%H:%M:%S)"; j=$(grep -o \'"jobId":"[^"]*"\' "$D/active.json" | cut -d\'"\' -f4); echo "$line"; done; awk \'{$1=""; print}\' "$OUT"","description":"采样并记录每个槽的 jobId","timeout_ms":240000,"run_in_background":false}}'
+  const { text, calls } = extractTextToolCalls(src, TOOLS)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].name, "Bash")
+  assert.match(calls[0].arguments.command, /awk '\{\$1=""; print\}' "\$OUT"/)
+  assert.equal(calls[0].arguments.description, "采样并记录每个槽的 jobId")
+  assert.equal(calls[0].arguments.timeout_ms, 240000)
+  assert.equal(calls[0].arguments.run_in_background, false)
+  assert.equal(text, "")
+})
+
+test("issue #54-2：无外层壳的裸 parameter 块（arguments 在前 name 在后）", () => {
+  const src = String.raw`远端分支已随合并自动删除，本地残留分支由看板 worktree 持有，不强行删除。现在更新记忆。 <parameter name="arguments">{"file_path":"C:\Users\demo\.config\app\MEMORY.md","limit":10,"offset":1}</parameter> <parameter name="name">Read</parameter>`
+  const { text, calls } = extractTextToolCalls(src, [ZW_READ_TOOL])
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].name, "Read")
+  assert.deepEqual(calls[0].arguments, {
+    file_path: "C:\\Users\\demo\\.config\\app\\MEMORY.md",
+    limit: 10,
+    offset: 1,
+  })
+  assert.equal(text, "远端分支已随合并自动删除，本地残留分支由看板 worktree 持有，不强行删除。现在更新记忆。")
+})
+
+test("issue #54-2：name 在前也能还原，且不是白名单工具时不误吞", () => {
+  const src =
+    '现在保存。 <parameter name="name">Read</parameter> <parameter name="arguments">{"file_path":"/tmp/a.txt"}</parameter>'
+  const ok = extractTextToolCalls(src, [ZW_READ_TOOL])
+  assert.equal(ok.calls.length, 1)
+  assert.deepEqual(ok.calls[0].arguments, { file_path: "/tmp/a.txt" })
+  assert.equal(ok.text, "现在保存。")
+
+  const bad =
+    '示例： <parameter name="name">delete_all</parameter> <parameter name="arguments">{"file_path":"/tmp/a.txt"}</parameter>'
+  const r = extractTextToolCalls(bad, [ZW_READ_TOOL])
+  assert.equal(r.calls.length, 0)
+  assert.match(r.text, /delete_all/)
+})
+
+test("issue #54-2：流式输入也能扣留裸 parameter 块并还原", () => {
+  const parser = new StreamingTextCallParser([ZW_READ_TOOL])
+  const full = String.raw`现在更新记忆。 <parameter name="arguments">{"file_path":"C:\Users\demo\MEMORY.md","limit":10}</parameter> <parameter name="name">Read</parameter>`
+  const events = []
+  events.push(...parser.feed(full.slice(0, 8)))
+  events.push(...parser.feed(full.slice(8)))
+  events.push(...parser.finish())
+  assert.equal(events.filter((e) => e.type === "tool_call").length, 1)
+  assert.equal(events.filter((e) => e.type === "tool_call")[0].call.name, "Read")
+  assert.equal(events.filter((e) => e.type === "text").map((e) => e.text).join(""), "现在更新记忆。 ")
+})
+
+test("issue #50：非法反斜杠转义保留原义，不整块泄漏也不丢反斜杠", () => {
+  const bs = String.fromCharCode(92)
+  const closed = `<tool_call>{"name":"pwsh","arguments":{"command":"cd E:${bs}docs"}}</tool_call>`
+  const r1 = extractTextToolCalls(closed, [ZW_PWSH_TOOL])
+  assert.equal(r1.calls.length, 1)
+  assert.equal(r1.calls[0].arguments.command, `cd E:${bs}docs`)
+  assert.equal(r1.text, "")
+
+  const regexCall = `<tool_call>{"name":"pwsh","arguments":{"command":"node -e \\"if(/<tool_call${bs}s+name=/.test(b))\\""}}</tool_call>`
+  const r2 = extractTextToolCalls(regexCall, [ZW_PWSH_TOOL])
+  assert.equal(r2.calls.length, 1)
+  assert.match(r2.calls[0].arguments.command, new RegExp(`<tool_call${bs}${bs}s\\+name=`))
+
+  const unclosed = `<tool_call>{"name":"pwsh","arguments":{"command":"cd E:${bs}docs"}`
+  const r3 = extractTextToolCalls(unclosed, [ZW_PWSH_TOOL])
+  assert.equal(r3.calls.length, 1)
+  assert.equal(r3.calls[0].arguments.command, `cd E:${bs}docs`)
+})
+
+test("issue #35：DSML arguments 双层壳 / 属性 arguments / 三层壳 / 杂交标签", () => {
+  const d = "<" + "|DSML| "
+  const dc = "</" + "|DSML| "
+  const dsmlObj = `${d}invoke name="pwsh">${d}parameter name="arguments" string="false">{"command":"ls","description":"list"}${dc}parameter>${dc}invoke>`
+  const r1 = extractTextToolCalls(dsmlObj, [ZW_PWSH_TOOL])
+  assert.deepEqual(r1.calls[0].arguments, { command: "ls", description: "list" })
+
+  const dsmlStr = `${d}invoke name="pwsh">${d}parameter name="arguments" string="true">{"command":"ls","description":"list"}${dc}parameter>${dc}invoke>`
+  const r2 = extractTextToolCalls(dsmlStr, [ZW_PWSH_TOOL])
+  assert.deepEqual(r2.calls[0].arguments, { command: "ls", description: "list" })
+
+  const attr = `<tool_call name="pwsh" arguments='{"arguments":{"command":"ls","description":"list"}}'></tool_call>`
+  const r3 = extractTextToolCalls(attr, [ZW_PWSH_TOOL])
+  assert.deepEqual(r3.calls[0].arguments, { command: "ls", description: "list" })
+  assert.equal(r3.text, "")
+
+  const nested =
+    '<tool_call>{"name":"pwsh","arguments":{"arguments":{"arguments":{"command":"ls","description":"list"}}}}</tool_call>'
+  const r4 = extractTextToolCalls(nested, [ZW_PWSH_TOOL])
+  assert.deepEqual(r4.calls[0].arguments, { command: "ls", description: "list" })
+
+  const hybrid = '<tool invoke name="grep" arguments="{}">'
+  const r5 = extractTextToolCalls(hybrid, [ZW_GREP_TOOL])
+  assert.equal(r5.calls.length, 1)
+  assert.equal(r5.calls[0].name, "grep")
+  assert.deepEqual(r5.calls[0].arguments, {})
+  assert.equal(r5.text, "")
+})
+
+const GUARD_TOOLS = [...TOOLS, ZW_PWSH_TOOL]
+
+test("issue #41：块尾幻觉闭合标签被吞掉，普通 XML 与远处标签不受影响", () => {
+  const base = '<tool_call>{"name":"Bash","arguments":{"command":"ls"}}</tool_call>'
+  const r1 = extractTextToolCalls(`${base}\n\n</result_removed>`, TOOLS)
+  assert.equal(r1.calls.length, 1)
+  assert.equal(r1.text, "")
+
+  const r2 = extractTextToolCalls(
+    '根本原因已经查清了。现在清理之前那条测试记忆。\n\n' + base + "\n</result_removed>",
+    TOOLS,
+  )
+  assert.equal(r2.calls.length, 1)
+  assert.equal(r2.text, "根本原因已经查清了。现在清理之前那条测试记忆。")
+
+  const r3 = extractTextToolCalls(
+    '<tool_call>{"command":"ls","description":"列目录"}</tool_call>\n</result_removed>',
+    TOOLS,
+  )
+  assert.equal(r3.calls.length, 1)
+  assert.equal(r3.calls[0].name, "Bash")
+  assert.equal(r3.text, "")
+
+  const twoBlocks =
+    base + "\n</result_removed>\n" +
+    '<tool_call>{"name":"Bash","arguments":{"command":"pwd"}}</tool_call>\n</other_gone>'
+  const r4 = extractTextToolCalls(twoBlocks, TOOLS)
+  assert.equal(r4.calls.length, 2)
+  assert.equal(r4.text, "")
+
+  const r5 = extractTextToolCalls(
+    '<tool_call name="Bash">{"command":"ls"}\n</result_removed>',
+    TOOLS,
+  )
+  assert.equal(r5.calls.length, 1)
+  assert.equal(r5.text, "")
+
+  const r6 = extractTextToolCalls(
+    '<tool_call>{"name":"Bash","arguments":{"command":"ls"}}</tool_call>\n<config>\n</config>',
+    TOOLS,
+  )
+  assert.equal(r6.calls.length, 1)
+  assert.match(r6.text, /<config>[\s\S]*<\/config>/)
+
+  const r7 = extractTextToolCalls("只是引用了一个标签：</result_removed>", TOOLS)
+  assert.equal(r7.calls.length, 0)
+  assert.equal(r7.text, "只是引用了一个标签：</result_removed>")
+
+  const far =
+    base + "\n\n再补充一句结论。\n\n</result_removed>"
+  const r8 = extractTextToolCalls(far, TOOLS)
+  assert.equal(r8.calls.length, 1)
+  assert.match(r8.text, /再补充一句结论。[\s\S]*<\/result_removed>/)
+
+  const dsml =
+    '<|DSML| invoke name="Bash">\n<|DSML| parameter name="command" string="true">ls</|DSML| parameter>\n</|DSML| invoke>\n</result_removed>'
+  const r9 = extractTextToolCalls(dsml, TOOLS)
+  assert.equal(r9.calls.length, 1)
+  assert.equal(r9.text, "")
+})
+
+test("Markdown 代码围栏里的工具调用示例不会被执行，围栏内容保持原样", () => {
+  const example =
+    '````text\n下面是协议示例（只是文本，不要执行）：\n' +
+    '<tool_call>{"name":"Bash","arguments":{"command":"echo SHOULD_NOT_RUN"}}</tool_call>\n' +
+    '结束\n````'
+  const src = `example.txt 的内容原样如下：\n\n${example}\n\n以上为示例文本。`
+  const r = extractTextToolCalls(src, TOOLS)
+  assert.equal(r.calls.length, 0)
+  assert.equal(r.text, src.trim())
+
+  const dsmlExample =
+    '```text\n<|DSML| invoke name="Bash"><|DSML| parameter name="command" string="true">ls</|DSML| parameter></|DSML| invoke>\n```'
+  const r2 = extractTextToolCalls(`说明：\n${dsmlExample}`, TOOLS)
+  assert.equal(r2.calls.length, 0)
+  assert.equal(r2.text, `说明：\n${dsmlExample}`)
+})
+
+test("围栏示例与真实工具调用同时存在时只执行真实块", () => {
+  const example = '```text\n<tool_call>{"name":"Bash","arguments":{"command":"echo fake"}}</tool_call>\n```'
+  const real = '<tool_call>{"name":"Bash","arguments":{"command":"echo real"}}</tool_call>'
+  const src = `${example}\n\n实际执行：\n${real}`
+  const r = extractTextToolCalls(src, TOOLS)
+  assert.equal(r.calls.length, 1)
+  assert.equal(r.calls[0].arguments.command, "echo real")
+  assert.equal(r.text, `${example}\n\n实际执行：`)
+})
+
+test("纯 JSON 代码围栏工具调用仍然兼容，非调用 JSON 围栏保持原样", () => {
+  const callFence = '说明\n```json\n{"name":"read","arguments":{"path":"/f.txt"}}\n```'
+  const r = extractTextToolCalls(callFence, TOOLS)
+  assert.equal(r.calls.length, 1)
+  assert.equal(r.calls[0].name, "read")
+  assert.equal(r.text, "说明")
+
+  const dataFence = '示例配置：\n```json\n{"name":"demo","version":"1.0.0"}\n```'
+  const r2 = extractTextToolCalls(dataFence, TOOLS)
+  assert.equal(r2.calls.length, 0)
+  assert.equal(r2.text, dataFence)
+})
+
+test("行内反引号里的工具调用示例不误触发，后面真实块仍解析", () => {
+  const inline = "示例：`前缀 <tool_call>{\"name\":\"Bash\",\"arguments\":{\"command\":\"echo fake\"}}</tool_call> 后缀` 只是文本"
+  const r = extractTextToolCalls(inline, TOOLS)
+  assert.equal(r.calls.length, 0)
+  assert.equal(r.text, inline)
+
+  const real = '<tool_call>{"name":"Bash","arguments":{"command":"echo real"}}</tool_call>'
+  const r2 = extractTextToolCalls(`${inline}\n${real}`, TOOLS)
+  assert.equal(r2.calls.length, 1)
+  assert.equal(r2.calls[0].arguments.command, "echo real")
+  assert.equal(r2.text, inline)
+})
+
+test("StreamingTextCallParser：跨分片代码围栏里的工具调用示例不触发，围栏原文完整输出", () => {
+  const parser = new StreamingTextCallParser(GUARD_TOOLS)
+  const chunks = [
+    "示例：\n````text\n下面是协议示例：\n<tool_",
+    'call>{"name":"pwsh","arguments":{"command":"echo fake"}}</tool_call>\n结束\n````\n这是说明文本。',
+  ]
+  const out = []
+  for (const c of chunks) out.push(...parser.feed(c))
+  out.push(...parser.finish())
+  assert.equal(out.filter((e) => e.type === "tool_call").length, 0)
+  const text = out.filter((e) => e.type === "text").map((e) => e.text).join("")
+  assert.equal(
+    text,
+    "示例：\n````text\n下面是协议示例：\n<tool_call>{\"name\":\"pwsh\",\"arguments\":{\"command\":\"echo fake\"}}</tool_call>\n结束\n````\n这是说明文本。",
+  )
+})
+
+test("StreamingTextCallParser：围栏示例后紧跟真实调用时只解析真实调用", () => {
+  const parser = new StreamingTextCallParser(TOOLS)
+  const out = []
+  out.push(...parser.feed("示例：\n```text\n<tool_call>{\"name\":\"read\",\"arguments\":{\"path\":\"/fake\"}}</tool_call>\n```\n"))
+  out.push(...parser.feed('<tool_call>{"name":"read","arguments":{"path":"/real"}}</tool_call>'))
+  out.push(...parser.finish())
+  const calls = out.filter((e) => e.type === "tool_call").map((e) => e.call)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].arguments.path, "/real")
+  const text = out.filter((e) => e.type === "text").map((e) => e.text).join("")
+  assert.equal(text, "示例：\n```text\n<tool_call>{\"name\":\"read\",\"arguments\":{\"path\":\"/fake\"}}</tool_call>\n```\n")
+})
+
+test("StreamingTextCallParser：跨分片行内反引号里的调用示例不触发", () => {
+  const parser = new StreamingTextCallParser(TOOLS)
+  const out = []
+  out.push(...parser.feed("示例：`前缀 <tool_"))
+  out.push(...parser.feed('call>{"name":"read","arguments":{"path":"/fake"}}</tool_call> 后缀` 只是文本'))
+  out.push(...parser.finish())
+  assert.equal(out.filter((e) => e.type === "tool_call").length, 0)
+  assert.equal(
+    out.filter((e) => e.type === "text").map((e) => e.text).join(""),
+    "示例：`前缀 <tool_call>{\"name\":\"read\",\"arguments\":{\"path\":\"/fake\"}}</tool_call> 后缀` 只是文本",
+  )
+})
+
+test("Markdown 缩进代码块里的工具调用示例不会被执行，内容保持原样", () => {
+  const src =
+    "以下是 example.txt 的原文：\n\n" +
+    "    下面是协议示例（只是文本，不要执行）：\n" +
+    '    <tool_call>{"name":"pwsh","arguments":{"command":"Write-Output SHOULD_NOT_RUN"}}</tool_call>\n' +
+    "    结束\n\n" +
+    "以上是示例文本。"
+  const r = extractTextToolCalls(src, GUARD_TOOLS)
+  assert.equal(r.calls.length, 0)
+  assert.equal(r.text, src.trim())
+
+  const streamed = new StreamingTextCallParser(GUARD_TOOLS)
+  const out = []
+  for (let i = 0; i < src.length; i += 7) out.push(...streamed.feed(src.slice(i, i + 7)))
+  out.push(...streamed.finish())
+  assert.equal(out.filter((e) => e.type === "tool_call").length, 0)
+  assert.equal(out.filter((e) => e.type === "text").map((e) => e.text).join(""), src)
+})
+
+test("缩进代码块里的纯 JSON 不会被当作工具调用", () => {
+  const src = '示例配置：\n\n    {"name":"read","arguments":{"path":"/fake"}}\n\n结束'
+  const r = extractTextToolCalls(src, TOOLS)
+  assert.equal(r.calls.length, 0)
+  assert.equal(r.text, src.trim())
+})
+
+test("HTML pre/code 块里的工具调用示例不会被执行，内容保持原样", () => {
+  const src =
+    "原文：\n<pre><code>下面是协议示例：\n" +
+    '<tool_call>{"name":"pwsh","arguments":{"command":"Write-Output SHOULD_NOT_RUN"}}</tool_call>\n' +
+    "结束</code></pre>\n以上是示例文本。"
+  const r = extractTextToolCalls(src, GUARD_TOOLS)
+  assert.equal(r.calls.length, 0)
+  assert.equal(r.text, src.trim())
+
+  const streamed = new StreamingTextCallParser(GUARD_TOOLS)
+  const out = []
+  for (let i = 0; i < src.length; i += 6) out.push(...streamed.feed(src.slice(i, i + 6)))
+  out.push(...streamed.finish())
+  assert.equal(out.filter((e) => e.type === "tool_call").length, 0)
+  assert.equal(out.filter((e) => e.type === "text").map((e) => e.text).join(""), src)
+
+  const inline = '说明 <code><tool_call>{"name":"pwsh","arguments":{"command":"echo fake"}}</tool_call></code> 结束'
+  const r2 = extractTextToolCalls(inline, GUARD_TOOLS)
+  assert.equal(r2.calls.length, 0)
+  assert.equal(r2.text, inline)
+})
+
+test("HTML code 块之后的真实工具调用仍能解析", () => {
+  const src =
+    '<pre><code><tool_call>{"name":"pwsh","arguments":{"command":"echo fake"}}</tool_call></code></pre>\n' +
+    '<tool_call>{"name":"pwsh","arguments":{"command":"echo real"}}</tool_call>'
+  const r = extractTextToolCalls(src, GUARD_TOOLS)
+  assert.equal(r.calls.length, 1)
+  assert.equal(r.calls[0].arguments.command, "echo real")
+  assert.equal(r.text, '<pre><code><tool_call>{"name":"pwsh","arguments":{"command":"echo fake"}}</tool_call></code></pre>')
+})
+
+test("Markdown 引用块与列表项中的工具调用示例不会被执行，纯文本保留", () => {
+  const src =
+    "> 下面是示例：\n" +
+    '> <tool_call>{"name":"pwsh","arguments":{"command":"Write-Output SHOULD_NOT_RUN"}}</tool_call>\n' +
+    "> 结束"
+  const r = extractTextToolCalls(src, GUARD_TOOLS)
+  assert.equal(r.calls.length, 0)
+  assert.equal(r.text, src)
+
+  const listSrc =
+    "示例如下：\n" +
+    '- <tool_call>{"name":"pwsh","arguments":{"command":"Write-Output SHOULD_NOT_RUN"}}</tool_call>\n' +
+    "1. <tool_call>{\"name\":\"pwsh\",\"arguments\":{\"command\":\"echo fake\"}}</tool_call>"
+  const r2 = extractTextToolCalls(listSrc, GUARD_TOOLS)
+  assert.equal(r2.calls.length, 0)
+  assert.equal(r2.text, listSrc)
+
+  const streamed = new StreamingTextCallParser(GUARD_TOOLS)
+  const out = []
+  for (let i = 0; i < src.length; i += 5) out.push(...streamed.feed(src.slice(i, i + 5)))
+  out.push(...streamed.finish())
+  assert.equal(out.filter((e) => e.type === "tool_call").length, 0)
+  assert.equal(out.filter((e) => e.type === "text").map((e) => e.text).join(""), src)
+})
+
+test("反斜杠转义后的工具调用示例不执行，未转义的真实调用仍解析", () => {
+  const escaped =
+    '说明：\\<tool_call>{"name":"pwsh","arguments":{"command":"Write-Output SHOULD_NOT_RUN"}}</tool_call>'
+  const r = extractTextToolCalls(escaped, GUARD_TOOLS)
+  assert.equal(r.calls.length, 0)
+  assert.equal(r.text, escaped)
+
+  const real = '<tool_call>{"name":"pwsh","arguments":{"command":"echo real"}}</tool_call>'
+  const r2 = extractTextToolCalls(`${escaped}\n${real}`, GUARD_TOOLS)
+  assert.equal(r2.calls.length, 1)
+  assert.equal(r2.calls[0].arguments.command, "echo real")
+  assert.equal(r2.text, escaped)
+})
+
+test("引用块示例之后另起一行的真实调用仍解析", () => {
+  const src =
+    '> <tool_call>{"name":"pwsh","arguments":{"command":"echo fake"}}</tool_call>\n' +
+    '<tool_call>{"name":"pwsh","arguments":{"command":"echo real"}}</tool_call>'
+  const r = extractTextToolCalls(src, GUARD_TOOLS)
+  assert.equal(r.calls.length, 1)
+  assert.equal(r.calls[0].arguments.command, "echo real")
+  assert.equal(r.text, '> <tool_call>{"name":"pwsh","arguments":{"command":"echo fake"}}</tool_call>')
+})
+
+test("正文行内提及 <code> 标签不会把后面的真实工具调用屏蔽掉", () => {
+  const src =
+    "可以先用 `<code>` 标签包起来，另外 <pre></pre> 也是标签例子。\n" +
+    '<tool_call>{"name":"pwsh","arguments":{"command":"echo real"}}</tool_call>'
+  const r = extractTextToolCalls(src, GUARD_TOOLS)
+  assert.equal(r.calls.length, 1)
+  assert.equal(r.calls[0].arguments.command, "echo real")
+})

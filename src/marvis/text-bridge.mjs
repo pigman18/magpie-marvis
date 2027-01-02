@@ -199,6 +199,66 @@ export function prepareTextBridgeRequest(json) {
 // Response side
 // ---------------------------------------------------------------------------
 
+// Magpie's gateway has its own text-tool-call pass (internal/gateway/textcalls.go)
+// that runs AFTER this plugin and does not know Markdown code fences. Any raw
+// opener left in the visible reply — e.g. a fenced <tool_call> example quoted
+// from a file — would be parsed there again (and trailing prose after the held
+// block dropped). Break the opener with U+200B right after "<" so the gateway
+// no longer matches it while it still reads as the same text to the user.
+const MAGPIE_MARK_RE = new RegExp(
+  String.raw`<(?:\/?)(?:` +
+    String.raw`(?:tool_call|function_calls|minimax:tool_call)>|invoke\s+name=|` +
+    String.raw`\s*\/?\s*[|｜][\s|｜]*DSML|` +
+    String.raw`\s*\/?\s*[A-Za-z_][\w-]{0,31}:(?:function_calls(?:>|\s)|invoke(?:>|\s)|parameter(?:>|\s)|tool_call(?:>|\s))` +
+    String.raw`)`,
+  "g",
+)
+
+export function escapeMagpieTextCalls(text) {
+  const src = String(text ?? "")
+  if (!src.includes("<")) return src
+  return src.replace(MAGPIE_MARK_RE, (m) => "<\u200B" + m.slice(1))
+}
+
+function couldStartMagpieMark(tail) {
+  const rest = tail.slice(1)
+  const literals = ["tool_call>", "function_calls>", "minimax:tool_call>", "invoke name="]
+  if (literals.some((l) => l.startsWith(rest))) return true
+  if (rest.startsWith("/") && literals.some((l) => l.startsWith(rest.slice(1)))) return true
+  if (/^\s*\/?\s*$/.test(rest)) return true
+  if (/^\s*\/?\s*[|｜][\s|｜]*D?S?M?L?$/.test(rest)) return true
+  if (/^\s*\/?\s*[A-Za-z_][\w-]{0,31}:?[A-Za-z_]*$/.test(rest)) return true
+  return false
+}
+
+export function createMagpieTextCallEscaper() {
+  let buf = ""
+  const drain = (final) => {
+    let hold = 0
+    if (!final) {
+      const lt = buf.lastIndexOf("<")
+      if (lt >= 0) {
+        const tail = buf.slice(lt)
+        if (tail.length <= 96 && !tail.includes(">") && couldStartMagpieMark(tail)) hold = tail.length
+      }
+    }
+    const head = hold ? buf.slice(0, buf.length - hold) : buf
+    buf = hold ? buf.slice(buf.length - hold) : ""
+    return escapeMagpieTextCalls(head)
+  }
+  return {
+    push(text) {
+      if (!text) return ""
+      buf += text
+      return drain(false)
+    },
+    finish() {
+      if (!buf) return ""
+      return drain(true)
+    },
+  }
+}
+
 /**
  * Pull tool calls out of a text reply using the generic parser.
  * @returns {{ text: string, calls: { name: string, arguments: Record<string, unknown> }[] }}
@@ -228,12 +288,17 @@ export function restoreTextBridgeCompletion(json, tools = null) {
     if (!message || typeof message !== "object") return choice
     if (typeof message.content !== "string") return choice
     const { text, calls } = extractTextToolCalls(message.content, tools)
-    if (calls.length === 0) return choice
+    if (calls.length === 0) {
+      const safe = escapeMagpieTextCalls(message.content)
+      if (safe === message.content) return choice
+      changed = true
+      return { ...choice, message: { ...message, content: safe } }
+    }
     changed = true
     const toolCalls = openAiToolCalls(calls).map(({ index: _i, ...rest }) => rest)
     return {
       ...choice,
-      message: { ...message, content: text || null, tool_calls: toolCalls },
+      message: { ...message, content: escapeMagpieTextCalls(text) || null, tool_calls: toolCalls },
       finish_reason: "tool_calls",
     }
   })
@@ -254,6 +319,7 @@ export function restoreTextBridgeSseStream(body, tools = null) {
     if (!st) {
       st = {
         parser: new StreamingTextCallParser(tools),
+        escaper: createMagpieTextCallEscaper(),
         calls: [],
         finalized: false,
         lastBase: {},
@@ -283,7 +349,8 @@ export function restoreTextBridgeSseStream(body, tools = null) {
   const consumeEvents = (events, st, base, choiceIndex, frames) => {
     for (const ev of events) {
       if (ev.type === "text") {
-        if (ev.text) frames.push(frame(base, choiceIndex, { content: ev.text }, null))
+        const safe = st.escaper.push(ev.text)
+        if (safe) frames.push(frame(base, choiceIndex, { content: safe }, null))
       } else if (ev.type === "tool_call") {
         st.calls.push(ev.call)
       }
@@ -295,6 +362,8 @@ export function restoreTextBridgeSseStream(body, tools = null) {
     st.finalized = true
     const events = st.parser.finish()
     consumeEvents(events, st, base, choiceIndex, frames)
+    const safeTail = st.escaper.finish()
+    if (safeTail) frames.push(frame(base, choiceIndex, { content: safeTail }, null))
     if (st.calls.length > 0) {
       const toolCalls = openAiToolCalls(st.calls)
       frames.push(frame(base, choiceIndex, { tool_calls: toolCalls }, null))
