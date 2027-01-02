@@ -32,6 +32,7 @@ import { importFromDesktop, desktopAvailable } from "../marvis/desktop.mjs"
 import { fetchUserProfile, accountLabel } from "../marvis/profile.mjs"
 import { runLoginInit } from "../marvis/login-init.mjs"
 import { getClientAccount, resolveClientAccount, maskOpenid } from "../marvis/client-login.mjs"
+import { generateNasState, buildNasAuthorizeUrl, extractNasToken, claimNasLogin } from "../marvis/nas.mjs"
 
 /**
  * 登录过程中的 state → 虚拟设备 guid。
@@ -80,12 +81,13 @@ export function authOf(acct) {  const { accountId, uid } = resolveAccount({
     urn: acct.openid,
   })
   // 卡片名带登录方式：QQ·昵称 / 微信·昵称
-  const label = accountLabel(acct.nickname, acct.loginType) || accountId
+  // platform 只在 NAS 登录（loginType=6）时由扫码方式决定（QQ→"1" / 微信→"2"），否则跟随 loginType
+  const label = accountLabel(acct.nickname, acct.platform ?? acct.loginType) || accountId
   return {
     type: "success",
     access: acct.accessToken,
     // token 30 天有效，refresh 会成对轮换 —— 这里存自己，refresh 钩子负责换新
-    refresh: acct.refreshToken ?? acct.accessToken,
+    refresh: acct.refreshToken || acct.accessToken,
     expires: acct.expiresAt ?? 0,
     ...(label ? { accountId: label } : {}),
     ...(uid ? { uid } : {}),
@@ -95,6 +97,8 @@ export function authOf(acct) {  const { accountId, uid } = resolveAccount({
       guid: acct.guid ?? deviceGuid(),
       loginType: acct.loginType ?? "1",
       nickname: acct.nickname ?? "",
+      ...(acct.nas === true ? { nas: true } : {}),
+      ...(acct.platform ? { platform: acct.platform } : {}),
     },
   }
 }
@@ -274,8 +278,84 @@ function manualPasteLogin(loginType, label, instructions) {
   }
 }
 
+/** 最近一次 NAS 扫码登录的 guid（30 分钟有效，claim 成功即清空） */
+let lastNas = { guid: "", at: 0 }
+const NAS_LOGIN_TTL_MS = 30 * 60_000
+
+/**
+ * NAS 扫码登录（loginType=6）：纯 JS 复刻官方客户端登录链，不依赖本机 Marvis。
+ *   authorize → 微信/QQ 授权页 URL（含 callback_url 密文 + sha256 sign）
+ *   用户扫码确认 → 浏览器停在 `…oauth.html?nas_token=…`
+ *   粘贴整条地址（或 nas_token）→ claimNasLogin → /v3/marvis_nas_login_claim
+ *   → access_token（2 小时，refresh 钩子自动续期）
+ */
+function nasManualLogin(loginType, label, instructions) {
+  return {
+    type: "oauth",
+    label,
+    async authorize() {
+      const guid = newDeviceGuid()
+      const state = generateNasState()
+      const url = buildNasAuthorizeUrl(loginType, guid, state)
+      lastNas = { guid, at: Date.now() }
+      return {
+        url,
+        method: "code",
+        instructions,
+        async callback(a, b) {
+          const pasted = pastedInputOf(a, b)
+          const nasToken = extractNasToken(pasted)
+          if (!nasToken) {
+            throw new Error(
+              "粘贴的内容里没有 nas_token：扫码确认后请把浏览器地址栏那条 `…oauth.html?nas_token=…` 整条粘贴回来（或只贴 nas_token 本身）。",
+            )
+          }
+          const guid =
+            lastNas.guid && Date.now() - lastNas.at <= NAS_LOGIN_TTL_MS ? lastNas.guid : newDeviceGuid()
+          let acct
+          try {
+            acct = await claimNasLogin(nasToken, guid)
+          } catch (err) {
+            throw new Error(`NAS 方式登录失败：${String(err?.message ?? err)}`)
+          }
+          lastNas = { guid: "", at: 0 }
+          const prof = await withProfile(
+            { ...acct, loginType: "6" },
+            loginType === "QC" ? "QC" : "WX",
+          ).catch(() => acct)
+          return authOf({
+            ...acct,
+            nickname: prof.nickname || acct.nickname,
+            avatar: prof.avatar || acct.avatar,
+            guid,
+            loginType: "6",
+            nas: true,
+            platform: loginType === "WX" ? "2" : "1",
+            refreshToken: "",
+          })
+        },
+      }
+    },
+  }
+}
+
 export function methods() {
   return [
+    // ── 优先：NAS 登录（loginType=6，不用 qimei/uskey，请求头走 NAS 签名） ──
+    nasManualLogin(
+      "QC",
+      "QQ 扫码登录（NAS 方式 · 推荐）",
+      "1) 点「打开登录页」，用 QQ 扫码并确认\n" +
+        "2) 确认后浏览器会停在 `yybadaccess.3g.qq.com/oauth.html?nas_token=…`\n" +
+        "3) 把地址栏那条地址整条复制粘贴回来（或只贴 nas_token）",
+    ),
+    nasManualLogin(
+      "WX",
+      "微信扫码登录（NAS 方式 · 推荐）",
+      "1) 点「打开登录页」，用微信扫码并确认\n" +
+        "2) 确认后浏览器会停在 `yybadaccess.3g.qq.com/oauth.html?nas_token=…`\n" +
+        "3) 把地址栏那条地址整条复制粘贴回来（或只贴 nas_token）",
+    ),
     oauthLogin(
       "QC",
       "QQ 登录",

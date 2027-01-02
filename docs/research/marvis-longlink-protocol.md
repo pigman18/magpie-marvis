@@ -517,6 +517,13 @@
 - 新增 `.github/workflows/test.yml`（push main / PR 跑 `node --test` 与 `scripts/check.mjs`）；完整测试 349 项（344 通过 / 5 跳过 / 0 失败），check 42 通过。
 - 未验证：平滑流式在真实客户端长时间会话中的观感/延迟；请求闸门默认值对并发 Agent 场景是否过严；发布 workflow 仍保留现有 tag + NPM_TOKEN 流程，未切到 zhuweiyou 的 workflow_dispatch + OIDC 发布。
 
+**NAS 登录（loginType=6）移植（2027-01-02，分支 feat/nas-login）**
+
+- 参考 try2223/magpie-marvis-2api 的 NAS 登录协议：`buildNasAuthorizeUrl` 生成带 `callback_url`（AES-256-GCM）与 `sign`（SHA-256）的 QQ/微信扫码页；扫码后粘贴 `oauth.html?nas_token=…` → `POST /v3/marvis_nas_login_claim`（claim 不带 `Marvis-Auth-Type: nas`）→ 返回 `access_token` + `login_id`，续期走 `POST /v3/marvis_refresh_token`（带 `Marvis-Auth-Type: nas`）。
+- 请求头分流：NAS 账号（metadata.nas=true，loginType=6）用 `Marvis-Auth-Type: nas` + `Marvis-Nas-{Timestamp,Nonce,Signature}`，`Ual-Access-MarvisExt` 为极简 5 字段（guid/reqScene/taskType/clientVersion=a72ff3ef/clientPlatform=linux_fn），不发 qimei36/uskey；OAuth 账号（loginType 1/2）和旧 loginType=6 导入账号仍走原 OAuth/uskey 路径。
+- 新增离线测试 `tests/nas-login.test.mjs`：授权页参数、token 提取、claim/refresh 请求形状、NAS/OAuth 头分流、methods 前两条 NAS 入口、NAS refreshHook 分支。完整测试 358 项（353 通过 / 5 跳过 / 0 失败）。
+- 未验证：真实 QQ/微信 NAS 扫码领取与真实 NAS 请求（需要用户扫码/有效 nas_token）；文生图与 /v3 钱包的 NAS 头兼容性只按 try2223 实现移植，未单独实测。
+
 ## 11. `run_model` 帧与 `stream.marvis.qq.com/v1/up_stream`（hijack7，2027-01-01 04:25~04:27 实测）
 
 ### 11.1 `run_model`：仅自定义模型模式下服务端下发“让客户端去跑模型”
