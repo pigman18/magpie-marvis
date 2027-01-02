@@ -29,6 +29,7 @@ after(() => rmSync(DIR, { recursive: true, force: true }))
 
 const { normalizeParams } = await import("../src/marvis/params.mjs")
 const { loaderHook } = await import("../src/hooks/loader.mjs")
+const { OBSERVATION_SYSTEM, OBSERVATION_ROLE_PROMPT } = await import("../src/marvis/text-bridge.mjs")
 
 const CHAT_URL = "https://yybadaccess.3g.qq.com/v1/chat/completions"
 const AUTH = Object.freeze({
@@ -75,7 +76,7 @@ test("normalizeParams：已同时有 max_tokens 时保留原值；无改动返�
   assert.equal(normalizeParams(null), null)
 })
 
-test("loader 转发上游前：Hello 文本桥接折叠 developer，去掉 stream_options，并保证 max_tokens 下限", async () => {
+test("loader 转发上游前：Observation 文本桥接折叠 developer，去掉 stream_options，并保证 max_tokens 下限", async () => {
   let sent = null
   const real = globalThis.fetch
   globalThis.fetch = async (input, init) => {
@@ -110,9 +111,9 @@ test("loader 转发上游前：Hello 文本桥接折叠 developer，去掉 strea
     assert.equal("reasoningEffort" in sent, false)
     assert.equal(sent.reasoning_effort, "max", "reasoningEffort 归一为 reasoning_effort 后保留")
     assert.equal(sent.messages[0].role, "system")
-    assert.equal(sent.messages[0].content, "Hello", "system 固定为字面量 Hello")
+    assert.equal(sent.messages[0].content, OBSERVATION_SYSTEM, "system 固定为 read_file Observation 模板")
     assert.match(sent.messages[1].content, /dev prompt/, "developer 内容折入前置 user 文本")
-    assert.equal(sent.messages[2].content, "只回复 pong")
+    assert.equal(sent.messages[2].content, `只回复 pong\n\n${OBSERVATION_ROLE_PROMPT}`)
   } finally {
     globalThis.fetch = real
   }
