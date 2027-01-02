@@ -3,6 +3,13 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 每个版本一节，一条一行。
 
+## 0.7.1 — 2027-01-02
+
+**自动发布**
+
+- fix(text-call): parse hybrid attr-name arguments child tags
+- docs(changelog): write formal 0.7.0 release notes
+
 ## 0.7.0 — 2027-01-02
 
 **上游 4100406 再次收紧，切回官方 Observation `read_file` 模板入口**
