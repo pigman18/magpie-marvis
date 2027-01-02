@@ -880,3 +880,61 @@ test("正文行内提及 <code> 标签不会把后面的真实工具调用屏蔽
   assert.equal(r.calls.length, 1)
   assert.equal(r.calls[0].arguments.command, "echo real")
 })
+
+test("混合格式 <tool_call name=\"X\"><arguments>JSON</arguments></tool_call> 可解析且不残留正文", () => {
+  const tools = [
+    ...GUARD_TOOLS,
+    {
+      type: "function",
+      function: {
+        name: "Write",
+        parameters: {
+          type: "object",
+          properties: { file_path: { type: "string" }, content: { type: "string" } },
+          required: ["file_path", "content"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "WebFetch",
+        parameters: { type: "object", properties: { url: { type: "string" }, prompt: { type: "string" } } },
+      },
+    },
+  ]
+  const raw =
+    '<tool_call>{"name":"Bash","arguments":{"command":"echo one"}}</tool_call>\n' +
+    '<tool_call name="Write"><arguments>{"file_path":"C:\\\\code\\\\pigman18\\\\.tool-verify-20270102\\\\不存在的子目录\\\\nested.txt","content":"nested write test"}</arguments></tool_call>\n' +
+    '<｜｜DSML｜｜ calls>\n' +
+    '<｜｜DSML｜｜ invoke name="WebFetch">\n' +
+    '<｜｜DSML｜｜ parameter name="url" string="true">https://www.baidu.com</｜｜DSML｜｜ parameter>\n' +
+    '</｜｜DSML｜｜ invoke>\n' +
+    '</｜｜DSML｜｜ calls>'
+  const r = extractTextToolCalls(raw, tools)
+  assert.deepEqual(r.calls.map((c) => c.name).sort(), ["Bash", "WebFetch", "Write"])
+  const write = r.calls.find((c) => c.name === "Write")
+  assert.equal(write.arguments.content, "nested write test")
+  assert.match(write.arguments.file_path, /不存在的子目录\\nested\.txt$/)
+  assert.ok(!r.text.includes("<tool_call"))
+  assert.ok(r.text.trim() === "")
+
+  const streamed = new StreamingTextCallParser(tools)
+  const events = [...streamed.feed(raw), ...streamed.finish()]
+  assert.deepEqual(
+    events.filter((e) => e.type === "tool_call").map((e) => e.call.name).sort(),
+    ["Bash", "WebFetch", "Write"],
+  )
+  assert.ok(!events.filter((e) => e.type === "text").map((e) => e.text).join("").includes("<tool_call"))
+})
+
+test("混合格式 arguments 内是完整调用对象时仍取名字并解包", () => {
+  const tools = [TOOLS[0], { type: "function", function: { name: "Write", parameters: { type: "object", properties: { file_path: { type: "string" }, content: { type: "string" } }, required: ["file_path", "content"] } } }]
+  const raw =
+    '<tool_call name="Write"><arguments>{"name":"Write","arguments":{"file_path":"a.txt","content":"hi"}}</arguments></tool_call>'
+  const r = extractTextToolCalls(raw, tools)
+  assert.equal(r.calls.length, 1)
+  assert.equal(r.calls[0].name, "Write")
+  assert.deepEqual(r.calls[0].arguments, { file_path: "a.txt", content: "hi" })
+  assert.equal(r.text, "")
+})
