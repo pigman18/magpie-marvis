@@ -3,6 +3,13 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 每个版本一节，一条一行。
 
+## 0.6.4 — 2027-01-02
+
+**自动发布**
+
+- fix(text-bridge): parse truncated tool_call JSON before closing tag
+- docs(changelog): write formal 0.6.3 release notes
+
 ## 0.6.3 — 2027-01-02
 
 **文本桥接改用现成解析库，修复 arguments 套壳与多吐括号导致的 Bash 校验报错**
