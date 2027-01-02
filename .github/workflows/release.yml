@@ -1,51 +1,43 @@
-name: release
+name: Release
 
-# 只在推 v* tag 时运行：tag 必须对应 package.json 的 version，
-# 提交必须已经进入默认分支，检查 / 测试 / pack 全绿，才发布 npm 与 GitHub Release。
+# 只允许手动填表触发：在 Actions 页面选版本升级方式（patch / minor / major）。
+# 推送到 main 不会触发发布。
 on:
-  push:
-    tags:
-      - "v*"
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "版本升级类型（major / minor / patch）"
+        required: true
+        type: choice
+        default: patch
+        options:
+          - patch
+          - minor
+          - major
 
 permissions:
   contents: write
+  id-token: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   release:
-    runs-on: ubuntu-latest
-    env:
-      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+    runs-on: ubuntu-24.04
     steps:
-      - name: Checkout (full history, tags)
+      - name: Checkout
         uses: actions/checkout@v4
         with:
+          ref: main
           fetch-depth: 0
 
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
-          registry-url: "https://registry.npmjs.org"
-
-      - name: Resolve tag / version / default branch
-        id: meta
-        run: |
-          set -euo pipefail
-          TAG="${GITHUB_REF_NAME}"
-          VERSION="$(node -p "require('./package.json').version")"
-          if [ "v${VERSION}" != "${TAG}" ]; then
-            echo "::error title=tag 与 version 不一致::tag=${TAG} package.json=${VERSION}"
-            exit 1
-          fi
-          # tag 必须指向默认分支（main）上的提交
-          git fetch origin main --quiet
-          if ! git merge-base --is-ancestor "${GITHUB_SHA}" origin/main; then
-            echo "::error title=tag 不在 main 上::${GITHUB_SHA} 不是 origin/main 的祖先"
-            exit 1
-          fi
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "npm_name=@pigman18/magpie-marvis" >> "$GITHUB_OUTPUT"
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
 
       - name: Install dependencies (if any)
         run: |
@@ -57,65 +49,84 @@ jobs:
       - name: Tests
         run: node --test
 
-      - name: Pack dry-run
-        run: npm pack --dry-run
-
-      - name: Check npm for an existing version
-        id: npmcheck
-        if: env.NPM_TOKEN != ''
+      - name: Resolve next version
+        id: version
+        env:
+          BUMP: ${{ inputs.bump }}
         run: |
           set -euo pipefail
-          NAME="${{ steps.meta.outputs.npm_name }}"
-          VERSION="${{ steps.meta.outputs.version }}"
-          if npm view "${NAME}@${VERSION}" version >/dev/null 2>&1; then
-            echo "already published, skipping"
-            echo "exists=true" >> "$GITHUB_OUTPUT"
+          git fetch --tags --force
+          LAST=$(git tag -l 'v[0-9]*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 || true)
+          if [ -z "$LAST" ]; then
+            MAJOR=0; MINOR=1; PATCH=0
           else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
+            IFS=. read -r MAJOR MINOR PATCH <<< "${LAST#v}"
+          fi
+          case "$BUMP" in
+            patch) PATCH=$((PATCH + 1)) ;;
+            minor) MINOR=$((MINOR + 1)); PATCH=0 ;;
+            major) MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0 ;;
+            *) echo "::error::unknown bump: $BUMP"; exit 1 ;;
+          esac
+          TAG="v$MAJOR.$MINOR.$PATCH"
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "::error::tag $TAG 已存在"
+            exit 1
+          fi
+          echo "last=$LAST" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "semver=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Bump package versions
+        env:
+          SEMVER: ${{ steps.version.outputs.semver }}
+          LAST_TAG: ${{ steps.version.outputs.last }}
+        run: |
+          set -euo pipefail
+          node -e "const fs=require('fs');const p='package.json';const j=JSON.parse(fs.readFileSync(p,'utf8'));j.version=process.env.SEMVER;fs.writeFileSync(p,JSON.stringify(j,null,2)+'\n')"
+          if [ -f package-lock.json ]; then npm install --package-lock-only --ignore-scripts; fi
+          # CHANGELOG 也同步补一节，保证后续 check.mjs 对当前版本的要求成立
+          if [ -f CHANGELOG.md ] && ! grep -q "^## ${SEMVER}" CHANGELOG.md; then
+            RANGE="HEAD"
+            if [ -n "${LAST_TAG:-}" ]; then RANGE="${LAST_TAG}..HEAD"; fi
+            NOTES="$(git log --no-merges --pretty='- %s' "$RANGE" | head -n 30 || true)"
+            NOTES="$NOTES" node -e '
+              const fs = require("fs");
+              const v = process.env.SEMVER;
+              const notes = (process.env.NOTES || "").trim() || "- 自动发布";
+              let text = fs.readFileSync("CHANGELOG.md", "utf8");
+              const block = "## " + v + " — " + new Date().toISOString().slice(0, 10) + "\n\n**自动发布**\n\n" + notes + "\n\n";
+              const idx = text.indexOf("## ");
+              text = idx >= 0 ? text.slice(0, idx) + block + text.slice(idx) : text + block;
+              fs.writeFileSync("CHANGELOG.md", text);
+            '
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json CHANGELOG.md
+          if [ -f package-lock.json ]; then git add package-lock.json; fi
+          # package.json 已是目标版本（本地先提交过）时 nothing to commit 是正常路径，跳过空提交
+          if git diff --cached --quiet; then
+            echo "package.json 已是 ${SEMVER}，跳过版本提交"
+          else
+            git commit -m "chore(release): ${{ steps.version.outputs.tag }}"
+            git push origin HEAD:main
           fi
 
-      - name: Publish to npm
-        if: env.NPM_TOKEN != '' && steps.npmcheck.outputs.exists == 'false'
+      - name: Create and push tag
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
-          set -euo pipefail
-          npm run publish:npm
-
-      - name: Skip npm (version already exists)
-        if: env.NPM_TOKEN != '' && steps.npmcheck.outputs.exists == 'true'
-        run: echo "already published, skipping"
-
-      - name: Skip npm (NPM_TOKEN not configured)
-        if: env.NPM_TOKEN == ''
-        run: |
-          echo "::warning title=NPM_TOKEN 未配置::本次只创建 GitHub Release；要发布 npm，请在仓库 Settings → Secrets and variables → Actions 配置 NPM_TOKEN"
+          git tag -a "$TAG" -m "release $TAG"
+          git push origin "$TAG"
 
       - name: Create GitHub Release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          TAG="${{ steps.meta.outputs.tag }}"
-          VERSION="${{ steps.meta.outputs.version }}"
-          # 用 CHANGELOG 里这一版的正文做 Release 说明；找不到就退回简单说明。
-          BODY="$(node -e '
-            const fs = require("fs");
-            const v = process.argv[1];
-            const text = fs.readFileSync("CHANGELOG.md", "utf8");
-            const re = new RegExp("^##\\s+" + v.replace(/\\./g, "\\.") + "[^\\n]*\\n([\\s\\S]*?)(?=^##\\s|$(?![\\s\\S]))", "m");
-            const m = text.match(re);
-            process.stdout.write(m ? m[1].trim() : "");
-          ' "$VERSION")"
-          if [ -z "$BODY" ]; then
-            BODY="Release ${TAG}"
-          fi
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            # tag 重推时 Release 可能已存在（包括未发布的 draft，或正文是旧的）。
-            # 不能直接 skip：那样步骤显示成功，Release 却没更新或仍是 draft。
-            # 改为更新标题 / 正文，并显式取消 draft 发布出去。
-            echo "release ${TAG} already exists; updating notes and publishing"
-            gh release edit "$TAG" --title "$TAG" --notes "$BODY" --draft=false --verify-tag
-          else
-            gh release create "$TAG" --title "$TAG" --notes "$BODY" --verify-tag
-          fi
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: gh release create "$TAG" --title "$TAG" --generate-notes
+
+      - name: Publish package to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --provenance --access public

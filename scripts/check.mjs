@@ -197,14 +197,22 @@ if (pkg) {
   const releaseYml = join(ROOT, ".github", "workflows", "release.yml")
   if (existsSync(releaseYml)) {
     const releaseSrc = readFileSync(releaseYml, "utf8")
+    ok(/workflow_dispatch/.test(releaseSrc),
+       "release.yml 支持手动触发（workflow_dispatch）",
+       "没有 workflow_dispatch 就只能靠推 tag 触发发布",
+       "在 release.yml 的 on: 下加 workflow_dispatch + bump 输入")
     ok(/NPM_TOKEN/.test(releaseSrc),
        "release.yml 引用 NPM_TOKEN",
        "没有 secret 门，CI 的 npm 步骤会静默跳过（假绿），用户以为已发布",
        "在 release.yml 的 npm 步骤加 env: NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}")
-    ok(/npm view/.test(releaseSrc) && /(版本已存在|already published|skipping)/i.test(releaseSrc),
-       "release.yml 有「npm 版本已存在则跳过」守卫",
-       "本地 release.mjs 先发过、tag 触发 workflow 再发会 E409 变红；守卫要查 npm view 后 exit 0",
-       "在 npm 步骤前加：npm view \"$NPM_NAME@$VERSION\" version && exit 0")
+    ok(/github-actions\[bot\]/.test(releaseSrc) && /git push origin HEAD:main/.test(releaseSrc),
+       "release.yml 用 github-actions[bot] 提交版本并推回 main",
+       "没有 bot 提交版本，发布版本号不会进入 main",
+       "在 Bump 步骤配置 github-actions[bot] 身份并 git push origin HEAD:main")
+    ok(/npm publish/.test(releaseSrc) && /--provenance/.test(releaseSrc) && /id-token:\s*write/.test(releaseSrc),
+       "release.yml 使用 npm publish --provenance 并声明 id-token: write",
+       "缺 provenance 会少发布证明；缺 id-token 权限时 npm 会拒绝 provenance",
+       "在 permissions 加 id-token: write，并 npm publish --provenance")
   } else {
     ok(false,
        "release.yml 存在",
