@@ -3,6 +3,13 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 每个版本一节，一条一行。
 
+## 0.7.0 — 2027-01-02
+
+**自动发布**
+
+- feat(text-bridge): use read_file Observation template entry
+- docs(changelog): write formal 0.6.6 release notes
+
 ## 0.6.6 — 2027-01-02
 
 **工具协议后置到最后一条用户消息，缓解长上下文把调用写进思考通道**
