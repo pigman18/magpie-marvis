@@ -66,6 +66,7 @@ export function usageHook(input) {
       accessToken: String(auth?.access ?? auth?.key ?? ""),
       guid: String(meta.guid ?? ""),
       loginType: String(meta.loginType ?? "1"),
+      ...(meta.nas === true ? { nas: true } : {}),
     }
     const actions = cardActions(input)
     if (!acct.accessToken || !acct.openid) {

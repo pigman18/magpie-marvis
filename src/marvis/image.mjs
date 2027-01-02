@@ -148,6 +148,8 @@ function imageHeaders(acct, conversationId, mode) {
     "Marvis-Protocol-Version": "1000",
     "Ual-Access-Requestid": "resp_" + randomBytes(16).toString("hex"),
   }
+  // NAS 登录态（loginType=6）：和 /v3 一样带 Marvis-Auth-Type: nas（图像接口是否需要未单独实测）
+  if (acct.nas === true || String(acct.authType ?? "") === "nas") headers["Marvis-Auth-Type"] = "nas"
   if (mode === "sse") {
     headers.Accept = "text/event-stream"
     headers["Content-Type"] = "application/json"

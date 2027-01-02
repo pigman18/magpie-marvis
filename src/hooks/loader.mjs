@@ -156,6 +156,7 @@ function credsOf(auth) {
     accessToken: String(auth?.access ?? auth?.key ?? ""),
     guid: String(meta.guid ?? ""),
     loginType: String(meta.loginType ?? "1"),
+    ...(meta.nas === true ? { nas: true } : {}),
   }
 }
 

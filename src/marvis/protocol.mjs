@@ -25,7 +25,7 @@
 //
 // 把 UAL 签名头加到模型网关上是**错**的：会从 403 风控变成 401 登录态过期（历史实测）。
 
-import { createHash, randomUUID } from "node:crypto"
+import { createHash, createCipheriv, randomBytes, randomUUID } from "node:crypto"
 import * as zlib from "node:zlib"
 import { ACCESS_KEY, BUSINESS_ID, CLIENT, BROWSER_UA, BASE, DEFAULT_MODEL } from "../context.mjs"
 import {
@@ -49,6 +49,53 @@ const DEFAULT_CLIENT_PLATFORM = "Windows"
  */
 const ZSTD_OK = typeof zlib.zstdDecompressSync === "function"
 export const ACCEPT_ENCODING = ZSTD_OK ? "gzip, deflate, br, zstd" : "gzip, deflate, br"
+
+// ── NAS 登录协议（官方 libmarvis_crypto 的纯 JS 复刻，2026-12-23） ──
+// loginType=6（NAS）：登录签名 / 回调解密 / token 续期。
+// 已与宿主 libmarvis_crypto.so 逐字节比对一致（参考 try2223/magpie-marvis-2api）。
+
+/** marvis_login_sign 解包密钥（libmarvis_crypto.so kMarvisLoginSignWrappedAccessKey） */
+export const NAS_LOGIN_SIGN_SECRET = "4ZNSCKIvV9-AI6scq53xRZxEMdw3UrxGLfmqj6zLWOM"
+
+/** encryptCallbackUrl 的默认 AES-256-GCM 密钥（解密默认包装得到） */
+export const NAS_CALLBACK_KEY = Buffer.from(
+  "9d72f890bc34e82a6190f3d56782bc9134e89f2a6d4c8b7e3a901f23456789ab",
+  "hex",
+)
+
+/**
+ * marvis_encrypt_callback_url：AES-256-GCM 加密回调地址。
+ * 输出 hex = nonce(12) || tag(16) || ciphertext。
+ */
+export function nasEncryptCallbackUrl(url) {
+  const iv = randomBytes(12)
+  const cipher = createCipheriv("aes-256-gcm", NAS_CALLBACK_KEY, iv, { authTagLength: 16 })
+  const ct = Buffer.concat([cipher.update(String(url), "utf8"), cipher.final()])
+  const tag = cipher.getAuthTag()
+  return Buffer.concat([iv, tag, ct]).toString("hex")
+}
+
+/**
+ * marvis_make_login_sign：sha256(callbackUrl=..&client_type=nas&guid=..&login_type=..&state=..&accessKey=..)
+ */
+export function nasLoginSign({ callbackUrl, guid, loginType, state }) {
+  const raw =
+    `callbackUrl=${callbackUrl}&client_type=nas&guid=${guid}` +
+    `&login_type=${loginType}&state=${state}&accessKey=${NAS_LOGIN_SIGN_SECRET}`
+  return createHash("sha256").update(raw).digest("hex")
+}
+
+export const NAS_LLM_SECRET = "hPpuvG8XTZ55APIFaYPJUf0E3yryl0kKP5e3AKqOnWE"
+
+/**
+ * NAS 登录态（loginType=6）的 LLM 签名。
+ * 官方 libmarvis_crypto 的 marvis_make_nas_llm_sign：
+ *   md5(`${timestamp},${unwrap(accessKeyId)},${nonce},${guid},${openid}`)
+ * accessKeyId=marvis_nas_llm 解开后的密钥即 NAS_LLM_SECRET。
+ */
+export function nasLlmSignature(timestamp, accessKeyId, nonce, guid, openid) {
+  return createHash("md5").update(`${timestamp},${NAS_LLM_SECRET},${nonce},${guid},${openid}`).digest("hex")
+}
 
 function hex32() {
   return randomUUID().replace(/-/g, "")
@@ -163,7 +210,22 @@ export function requestIdentity(acct, opts = {}) {
  * 键顺序是协议的一部分，服务端按原文字符串校验；不要重排、不要加 originOpenID。
  * 可选 subScene 只放在 isIoa 前面，无值时不出现。
  */
+/** NAS 登录态（loginType=6 + metadata.nas=true）判定；旧导入账号 loginType=6 但没 nas 标记仍走 OAuth 头 */
+export function isNasAccount(acct) {
+  return Boolean(acct && (acct.nas === true || acct.authType === "nas"))
+}
+
 export async function marvisExt(acct, identity) {
+  if (isNasAccount(acct)) {
+    // 官方 NAS Agent 实测值（login_type=6, clientPlatform=linux_fn）
+    return JSON.stringify({
+      guid: acct?.guid ?? "",
+      reqScene: identity.reqScene ?? 0,
+      taskType: "user",
+      clientVersion: acct?.clientVersion ?? "a72ff3ef",
+      clientPlatform: "linux_fn",
+    })
+  }
   const agentVer = String(identity.clientVersion || clientVersion()).trim() || clientVersion()
   const platformVer =
     String(identity.clientPlatformVersion || clientPlatformVersion()).trim() || clientPlatformVersion()
@@ -204,6 +266,7 @@ export async function marvisExt(acct, identity) {
 export async function llmHeaders(acct, opts = {}) {
   const identity = requestIdentity(acct, opts)
   const ext = await marvisExt(acct, identity)
+  const isNas = isNasAccount(acct)
   const headers = {
     Accept: "application/json",
     "Accept-Encoding": ACCEPT_ENCODING,
@@ -211,10 +274,10 @@ export async function llmHeaders(acct, opts = {}) {
     "User-Agent": CLIENT,
     "X-Stainless-Lang": "python",
     "X-Stainless-Package-Version": "2.32.0",
-    "X-Stainless-OS": "Windows",
-    "X-Stainless-Arch": "other:amd64",
+    "X-Stainless-OS": isNas ? "Linux" : "Windows",
+    "X-Stainless-Arch": isNas ? "x64" : "other:amd64",
     "X-Stainless-Runtime": "CPython",
-    "X-Stainless-Runtime-Version": "3.11.9",
+    "X-Stainless-Runtime-Version": isNas ? "3.11.2" : "3.11.9",
     "X-Stainless-Async": "async:asyncio",
     "X-Stainless-Retry-Count": "0",
     "X-Stainless-Raw-Response": "true",
@@ -235,6 +298,14 @@ export async function llmHeaders(acct, opts = {}) {
     "Marvis-Protocol-Version": "1000",
     "X-Device-GUID": acct.guid ?? "",
     "Ual-Access-MarvisExt": ext,
+  }
+  if (isNas) {
+    const nasTs = String(Date.now())
+    const nasNonce = randomUUID()
+    headers["Marvis-Auth-Type"] = "nas"
+    headers["Marvis-Nas-Timestamp"] = nasTs
+    headers["Marvis-Nas-Nonce"] = nasNonce
+    headers["Marvis-Nas-Signature"] = nasLlmSignature(nasTs, "marvis_nas_llm", nasNonce, acct.guid ?? "", acct.openid)
   }
   if (identity.experimentId) headers["Marvis-Experiment-Id"] = identity.experimentId
   return headers
@@ -277,6 +348,8 @@ export function businessHeaders(acct, { query, method = "GET" }) {
     "Ual-Access-Access-Token": acct.accessToken,
     "Ual-Access-Login-Type": acct.loginType ?? CHAT_LOGIN_TYPE,
     "Ual-Access-Openid": acct.openid,
+    // NAS 登录态（loginType=6）的 /v3/* 业务接口要带这个头（钱包/用户信息/续期）
+    ...(isNasAccount(acct) ? { "Marvis-Auth-Type": "nas" } : {}),
   }
 }
 

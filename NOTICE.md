@@ -15,6 +15,11 @@
 - 来源：https://github.com/unclecode/modelprint 0.8.0（Copyright (c) 2026 Unclecode / Hossein Tohidi，MIT）
 - 吸收内容：`scripts/modelprint/probes/` 探针定义与 `scripts/modelprint/*.mjs` 适配脚本，供 `docs/research/modelprint-fingerprint-method.md` 的方法使用；完整许可见 `scripts/modelprint/LICENSE` 和本文件末尾「第三方许可正文」。
 
+## try2223/magpie-marvis-2api（NAS 登录协议）
+
+- 来源：https://github.com/try2223/magpie-marvis-2api（MIT）
+- 吸收内容：NAS 扫码登录（loginType=6）的授权页拼接、callback_url 加密、登录签名、NAS LLM 签名、claim/refresh 流程与测试用例（落于本项目 `src/marvis/nas.mjs`、`src/marvis/protocol.mjs`、`src/hooks/methods.mjs`、`src/hooks/refresh.mjs`、`tests/nas-login.test.mjs`）；用 metadata.nas 区分 NAS 账号与旧 loginType=6 导入账号的适配由本项目完成。
+
 ## magpie-community/plugins
 
 - 仓库：https://github.com/magpie-community/plugins
