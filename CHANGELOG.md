@@ -5,10 +5,11 @@
 
 ## 0.6.6 — 2027-01-02
 
-**自动发布**
+**工具协议后置到最后一条用户消息，缓解长上下文把调用写进思考通道**
 
-- fix(text-bridge): place tool protocol at end of last user message
-- docs(changelog): write formal 0.6.5 release notes
+- **工具定义后置**：`text-bridge` 不再把 `## Tools (text bridge)` 协议与工具目录放在紧跟在 `system="Hello"` 后的首条 user 消息中；改为追加到最后一条 user 消息末尾（如果最后一条是 tool result，则接在 `<tool_result>...</tool_result>` 后面）。原 system prompt 仍折入前置 user 消息。
+- **保持上游约束不变**：`system` 仍固定为字面量 `"Hello"`、请求体仍不带 `tools` / `tool_choice`，工具说明更贴近当前生成位置，降低长上下文中工具说明与当前请求距离过远带来的调用通道漂移风险。
+- **测试与验证**：同步更新 `prepareTextBridgeRequest`、loader 与消息顺序断言；`node --test` 417 项（412 通过 / 5 跳过 / 0 失败），`node scripts/check.mjs` 44 项通过；DSH ACP 实跑 apply_patch / pwsh / read 与并行工具任务正常，本地抓包确认工具定义位于最后一条 user 消息末尾。
 
 ## 0.6.5 — 2027-01-02
 
