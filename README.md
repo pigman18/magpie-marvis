@@ -41,7 +41,8 @@ magpie provider on marvis
 
 | 登录方式 | 说明 |
 |---|---|
-| **QQ / 微信 扫码登录（NAS 方式 · 推荐）** | 扫码确认后粘贴 `oauth.html?nas_token=…`；登录态 `loginType=6`，请求走 NAS 签名头，**不需要 qimei36 / uskey**，首字更快 |
+| **QQ / 微信 扫码登录（NAS 方式 · 自动抓取）** | 插件打开隔离浏览器显示二维码，扫码确认后自动抓取 `oauth.html?nas_token=…` 并领取登录态；`loginType=6`，请求走 NAS 签名头，**不需要 qimei36 / uskey**，首字更快 |
+| **QQ / 微信 扫码登录（NAS 方式 · 粘贴回调地址）** | 无浏览器 / 无头环境兜底：自己打开授权页扫码，把 404 回调页地址栏的 `oauth.html?nas_token=…` 整条贴回来 |
 | **QQ 登录 / 微信登录** | 自动打开隔离浏览器完成 OAuth 授权，适合 Windows / macOS / Linux 桌面（需要 qimei36 / uskey） |
 | **QQ / 微信登录（粘贴回调地址）** | 无浏览器环境；授权后把 `…marvis_oauth?…` 回调地址粘贴回来（需要 qimei36 / uskey） |
 | **从本机 Marvis 导入** | 可选，要求电脑上已安装并登录官方 Marvis 客户端 |

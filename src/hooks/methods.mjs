@@ -278,16 +278,89 @@ function manualPasteLogin(loginType, label, instructions) {
   }
 }
 
-/** 最近一次 NAS 扫码登录的 guid（30 分钟有效，claim 成功即清空） */
+/** 最近一次手动粘贴 NAS 登录的 guid（30 分钟有效，claim 成功即清空） */
 let lastNas = { guid: "", at: 0 }
 const NAS_LOGIN_TTL_MS = 30 * 60_000
 
+/** NAS 回调地址判据：`oauth.html?nas_token=…`（页面本身 404 正常） */
+export const NAS_CALLBACK = /oauth\.html\?[^#]*\bnas_token=/i
+export const NAS_CALLBACK_PATTERN = "*oauth.html*"
+
+/** 领取 NAS token 后的统一收尾：补资料、生成 authOf 结果 */
+async function finishNasLogin(nasToken, guid, loginType) {
+  const acct = await claimNasLogin(nasToken, guid)
+  const prof = await withProfile(
+    { ...acct, loginType: "6" },
+    loginType === "QC" ? "QC" : "WX",
+  ).catch(() => acct)
+  return authOf({
+    ...acct,
+    nickname: prof.nickname || acct.nickname,
+    avatar: prof.avatar || acct.avatar,
+    guid,
+    loginType: "6",
+    nas: true,
+    platform: loginType === "WX" ? "2" : "1",
+    refreshToken: "",
+  })
+}
+
 /**
- * NAS 扫码登录（loginType=6）：纯 JS 复刻官方客户端登录链，不依赖本机 Marvis。
- *   authorize → 微信/QQ 授权页 URL（含 callback_url 密文 + sha256 sign）
- *   用户扫码确认 → 浏览器停在 `…oauth.html?nas_token=…`
- *   粘贴整条地址（或 nas_token）→ claimNasLogin → /v3/marvis_nas_login_claim
- *   → access_token（2 小时，refresh 钩子自动续期）
+ * NAS 扫码登录（loginType=6）—— 自动浏览器抓取。
+ * authorize → 授权页 URL（含 callback_url 密文 + sha256 sign）
+ * 用户在隔离浏览器里扫码确认 → CDP 在 Request 阶段拦下 oauth.html?nas_token=…
+ * → claimNasLogin → /v3/marvis_nas_login_claim
+ */
+function nasBrowserLogin(loginType, label, instructions) {
+  return {
+    type: "oauth",
+    label,
+    async authorize() {
+      const guid = newDeviceGuid()
+      const state = generateNasState()
+      const url = buildNasAuthorizeUrl(loginType, guid, state)
+      return {
+        url,
+        opened: true,
+        method: "auto",
+        instructions,
+        async callback(_url, _input, signal) {
+          const browser = findBrowser()
+          if (!browser) {
+            throw new Error(
+              "没有找到可用的 Chromium 内核浏览器（Chrome / Edge / 360 / QQ 浏览器都行）。" +
+                "请装一个，或改用「QQ / 微信 扫码登录（NAS 方式 · 粘贴回调地址）」。",
+            )
+          }
+          const { url: callbackUrl, intercepted } = await openIsolatedLogin({
+            browser,
+            url,
+            match: NAS_CALLBACK,
+            pattern: NAS_CALLBACK_PATTERN,
+            timeoutMs: 5 * 60_000,
+            signal,
+          })
+          const nasToken = extractNasToken(callbackUrl)
+          if (!nasToken) {
+            throw new Error("没有从回调地址里拿到 nas_token：请重新扫码，或改用粘贴回调地址。")
+          }
+          try {
+            return await finishNasLogin(nasToken, guid, loginType)
+          } catch (err) {
+            throw new Error(
+              `NAS 方式登录失败：${String(err?.message ?? err)}` +
+                (intercepted ? "" : "（回调未被浏览器拦截，nas_token 可能已失效）"),
+            )
+          }
+        },
+      }
+    },
+  }
+}
+
+/**
+ * NAS 扫码登录（loginType=6）—— 手动粘贴回调地址（无浏览器 / 无头环境兜底）。
+ * authorize → 授权页 URL；用户扫码后粘贴 `oauth.html?nas_token=…` → claimNasLogin。
  */
 function nasManualLogin(loginType, label, instructions) {
   return {
@@ -312,27 +385,14 @@ function nasManualLogin(loginType, label, instructions) {
           }
           const guid =
             lastNas.guid && Date.now() - lastNas.at <= NAS_LOGIN_TTL_MS ? lastNas.guid : newDeviceGuid()
-          let acct
+          let result
           try {
-            acct = await claimNasLogin(nasToken, guid)
+            result = await finishNasLogin(nasToken, guid, loginType)
           } catch (err) {
             throw new Error(`NAS 方式登录失败：${String(err?.message ?? err)}`)
           }
           lastNas = { guid: "", at: 0 }
-          const prof = await withProfile(
-            { ...acct, loginType: "6" },
-            loginType === "QC" ? "QC" : "WX",
-          ).catch(() => acct)
-          return authOf({
-            ...acct,
-            nickname: prof.nickname || acct.nickname,
-            avatar: prof.avatar || acct.avatar,
-            guid,
-            loginType: "6",
-            nas: true,
-            platform: loginType === "WX" ? "2" : "1",
-            refreshToken: "",
-          })
+          return result
         },
       }
     },
@@ -341,20 +401,20 @@ function nasManualLogin(loginType, label, instructions) {
 
 export function methods() {
   return [
-    // ── 优先：NAS 登录（loginType=6，不用 qimei/uskey，请求头走 NAS 签名） ──
-    nasManualLogin(
+    // ── 优先：NAS 扫码登录（loginType=6，不用 qimei/uskey，浏览器自动抓取回调） ──
+    nasBrowserLogin(
       "QC",
-      "QQ 扫码登录（NAS 方式 · 推荐）",
-      "1) 点「打开登录页」，用 QQ 扫码并确认\n" +
-        "2) 确认后浏览器会停在 `yybadaccess.3g.qq.com/oauth.html?nas_token=…`\n" +
-        "3) 把地址栏那条地址整条复制粘贴回来（或只贴 nas_token）",
+      "QQ 扫码登录（NAS 方式 · 自动抓取）",
+      "1) 会打开一个独立的浏览器窗口并显示 QQ 授权二维码\n" +
+        "2) 用手机 QQ 扫码并确认授权\n" +
+        "3) 插件会在浏览器里自动拦下 nas_token，窗口关闭后回到 magpie 即可",
     ),
-    nasManualLogin(
+    nasBrowserLogin(
       "WX",
-      "微信扫码登录（NAS 方式 · 推荐）",
-      "1) 点「打开登录页」，用微信扫码并确认\n" +
-        "2) 确认后浏览器会停在 `yybadaccess.3g.qq.com/oauth.html?nas_token=…`\n" +
-        "3) 把地址栏那条地址整条复制粘贴回来（或只贴 nas_token）",
+      "微信扫码登录（NAS 方式 · 自动抓取）",
+      "1) 会打开一个独立的浏览器窗口并显示微信授权二维码\n" +
+        "2) 用手机微信扫码并确认授权\n" +
+        "3) 插件会在浏览器里自动拦下 nas_token，窗口关闭后回到 magpie 即可",
     ),
     oauthLogin(
       "QC",
@@ -440,6 +500,21 @@ export function methods() {
       "1) 会用你自己的浏览器打开微信扫码页（手机扫码即可）\n" +
         "2) 扫码确认后，浏览器停在 `yybadaccess.3g.qq.com/…marvis_oauth?login_type=WX&code=…`\n" +
         "3) 把地址栏那条地址整条复制，粘贴到下面的输入框",
+    ),
+    // 无浏览器 / 无头环境：NAS 方式手动粘贴回调地址兜底
+    nasManualLogin(
+      "QC",
+      "QQ 扫码登录（NAS 方式 · 粘贴回调地址）",
+      "1) 用浏览器打开授权页，手机 QQ 扫码并确认\n" +
+        "2) 确认后浏览器会停在 `yybadaccess.3g.qq.com/oauth.html?nas_token=…`（404 正常）\n" +
+        "3) 把地址栏那条地址整条复制粘贴回来（或只贴 nas_token）",
+    ),
+    nasManualLogin(
+      "WX",
+      "微信扫码登录（NAS 方式 · 粘贴回调地址）",
+      "1) 用浏览器打开授权页，手机微信扫码并确认\n" +
+        "2) 确认后浏览器会停在 `yybadaccess.3g.qq.com/oauth.html?nas_token=…`（404 正常）\n" +
+        "3) 把地址栏那条地址整条复制粘贴回来（或只贴 nas_token）",
     ),
   ]
 }

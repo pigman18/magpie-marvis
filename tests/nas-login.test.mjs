@@ -32,7 +32,7 @@ const {
   claimNasLogin,
   refreshNasToken,
 } = await import("../src/marvis/nas.mjs")
-const { methods } = await import("../src/hooks/methods.mjs")
+const { methods, NAS_CALLBACK, NAS_CALLBACK_PATTERN } = await import("../src/hooks/methods.mjs")
 const { refreshHook } = await import("../src/hooks/refresh.mjs")
 
 const GUID = "0123456789abcdef0123456789abcdef"
@@ -172,14 +172,32 @@ test("businessHeaders：loginType=6 带 Marvis-Auth-Type: nas，OAuth 不带", (
   assert.equal("Marvis-Auth-Type" in oauth, false)
 })
 
-test("methods()：前两条为 NAS 扫码登录；callback 领取后 metadata.loginType=6 且账号标签正确", async () => {
+test("NAS 回调判据：匹配 oauth.html?nas_token=…，不误匹配授权页 URL", () => {
+  assert.equal(NAS_CALLBACK_PATTERN, "*oauth.html*")
+  assert.equal(NAS_CALLBACK.test("https://yybadaccess.3g.qq.com/oauth.html?nas_token=abc"), true)
+  assert.equal(NAS_CALLBACK.test("https://yybadaccess.3g.qq.com/oauth.html?foo=1&nas_token=abc"), true)
+  assert.equal(NAS_CALLBACK.test("https://graph.qq.com/oauth2.0/authorize?redirect_uri=https%3A%2F%2Fyybadaccess.3g.qq.com%2Fmarvis_client_login%2Fmarvis_oauth"), false)
+})
+
+test("methods()：前两条为 NAS 自动抓取登录；手动粘贴入口仍保留且 callback 可领取", async () => {
   const list = methods()
-  assert.match(list[0].label, /NAS 方式/)
-  assert.match(list[0].label, /QQ/)
-  assert.match(list[1].label, /NAS 方式/)
-  assert.match(list[1].label, /微信/)
   for (const [idx, platform] of [[0, "QQ"], [1, "微信"]]) {
     const m = list[idx]
+    assert.match(m.label, /NAS 方式/)
+    assert.match(m.label, /自动抓取/)
+    assert.match(m.label, new RegExp(platform))
+    const auth = await m.authorize()
+    assert.equal(auth.opened, true, "自动抓取由插件自己打开隔离浏览器")
+    assert.equal(auth.method, "auto")
+    assert.equal(typeof auth.callback, "function")
+    assert.match(auth.url, platform === "QQ" ? /graph\.qq\.com/ : /open\.weixin\.qq\.com/)
+  }
+
+  const manuals = list.filter((m) => m.label.includes("NAS 方式") && m.label.includes("粘贴"))
+  assert.equal(manuals.length, 2, "保留无浏览器环境的手动粘贴 NAS 兜底")
+  for (const [idx, platform] of [[0, "QQ"], [1, "微信"]]) {
+    const m = manuals[idx]
+    assert.match(m.label, new RegExp(platform))
     const auth = await m.authorize()
     assert.equal(auth.method, "code")
     assert.equal(auth.opened, undefined)
@@ -195,7 +213,7 @@ test("methods()：前两条为 NAS 扫码登录；callback 领取后 metadata.lo
       return json({ code: 0, ret: 0 })
     })
     try {
-      const res = await auth.callback(`https://yybadaccess.3g.qq.com/oauth.html?nas_token=${NAS_TOKEN}`)
+      const res = await auth.callback("https://yybadaccess.3g.qq.com/oauth.html?nas_token=" + NAS_TOKEN)
       assert.equal(res.type, "success")
       assert.equal(res.access, "mv_NAS_TOKEN")
       assert.ok(res.refresh, "refresh 字段不能为空，否则 magpie 不落盘账号")
