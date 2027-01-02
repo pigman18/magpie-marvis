@@ -5,10 +5,12 @@
 
 ## 0.6.5 — 2027-01-02
 
-**自动发布**
+**修复引用文本中的工具调用示例被误执行，并防止 Magpie 网关二次解析**
 
-- fix(text-bridge): guard quoted tool-call examples from execution
-- docs(changelog): write formal 0.6.4 release notes
+- **引用示例护栏**：文本调用解析器跳过 Markdown 代码围栏、行内代码、四空格/Tab 缩进代码块、HTML `<pre>/<code>`、引用块、列表项及反斜杠转义的调用示例，不再把文件或说明文本中的 `<tool_call>` / DSML / `<invoke>` 标记当成真实调用执行；流式解析同步处理跨分片场景。
+- **Magpie 网关二次解析防护**：插件处理完工具调用后，对回答正文中残留的网关可识别调用标记（`<tool_call>`、`<invoke name=`、DSML、命名空间标签等）在 `<` 后插入不可见零宽字符 U+200B，避免 Magpie 内置 `textcalls.go` 再次解析并丢弃后续正文；显示观感保持一致。
+- **DSH ACP 自测工具**：新增 `scripts/dsh-acp-session.mjs`，可自行发起 DeepSeek Harness ACP 会话并收集思考、正文与工具调用用于回归。
+- **验证**：`node --test` 417 项（412 通过 / 5 跳过 / 0 失败），`node scripts/check.mjs` 44 项通过；DSH ACP 真实会话复测代码围栏、缩进块、引用块、列表项示例均只调用 `read`，未执行示例中的 `pwsh`；本地网关受控请求确认围栏示例返回 `finish_reason: "stop"` 且无 `tool_calls`。
 
 ## 0.6.4 — 2027-01-02
 
