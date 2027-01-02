@@ -205,7 +205,3 @@ node src/marvis/qimei-fullfake.mjs --list-presets  # 查看 32 个机器凭证�
 | 其他第三方声明 | 见 [NOTICE.md](./NOTICE.md) |
 
 > 更新记录：[`CHANGELOG.md`](./CHANGELOG.md)
-
-## 许可
-
-MIT。详见 [LICENSE](./LICENSE)。
