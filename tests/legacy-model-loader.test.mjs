@@ -1,3 +1,4 @@
+process.env.MARVIS_REQ_GATE_DISABLE = "1"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 // tests/legacy-model-loader.test.mjs —— 旧真实槽位必须继续出网（0.2.21 allowlist 误伤回归锁）

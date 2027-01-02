@@ -1,3 +1,4 @@
+process.env.MARVIS_REQ_GATE_DISABLE = "1"
 // tests/cooldown-loader.test.mjs —— loader × 设备级 4100404 冷却集成离线锁
 //
 // 全部 mock fetch，不发任何真实网络请求；状态文件用 mkdtemp 独立临时路径，

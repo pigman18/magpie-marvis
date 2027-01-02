@@ -1,3 +1,4 @@
+process.env.MARVIS_REQ_GATE_DISABLE = "1"
 // tests/qimei-pool.test.mjs —— 旧机器凭证 24h 池：记录风控、验证复用（不计次数）、失败回退
 // 全部离线 mock fetch，文件路径用 mkdtemp 隔离。
 

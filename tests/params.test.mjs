@@ -1,3 +1,4 @@
+process.env.MARVIS_REQ_GATE_DISABLE = "1"
 // tests/params.test.mjs —— 请求体参数形状归一（stream_options 等）
 //
 // 实测依据：magpie 发往插件的真实请求体带 stream_options（2027-01-01 网关调试日志），
@@ -74,7 +75,7 @@ test("normalizeParams：已同时有 max_tokens 时保留原值；无改动返�
   assert.equal(normalizeParams(null), null)
 })
 
-test("loader 转发上游前：旧 Observation 入口折叠 developer，去掉 stream_options，并保证 max_tokens 下限", async () => {
+test("loader 转发上游前：Hello 文本桥接折叠 developer，去掉 stream_options，并保证 max_tokens 下限", async () => {
   let sent = null
   const real = globalThis.fetch
   globalThis.fetch = async (input, init) => {
@@ -105,13 +106,13 @@ test("loader 转发上游前：旧 Observation 入口折叠 developer，去掉 s
     assert.ok(sent, "上游收到请求")
     assert.equal("stream_options" in sent, false, "stream_options 不能转发上游")
     assert.equal("max_completion_tokens" in sent, false)
-    assert.equal(sent.max_tokens, 4096, "旧入口给 reasoning 留足 token，下限 4096")
+    assert.equal(sent.max_tokens, 4096, "文本桥接给 reasoning 留足 token，下限 4096")
     assert.equal("reasoningEffort" in sent, false)
-    assert.equal("reasoning_effort" in sent, false)
+    assert.equal(sent.reasoning_effort, "max", "reasoningEffort 归一为 reasoning_effort 后保留")
     assert.equal(sent.messages[0].role, "system")
-    assert.match(sent.messages[0].content, /Observation 压缩器/, "system 固定为官方 Observation 模板")
-    assert.match(sent.messages[1].content, /dev prompt/, "developer 内容折入 user 文本")
-    assert.match(sent.messages[1].content, /只回复 pong/)
+    assert.equal(sent.messages[0].content, "Hello", "system 固定为字面量 Hello")
+    assert.match(sent.messages[1].content, /dev prompt/, "developer 内容折入前置 user 文本")
+    assert.equal(sent.messages[2].content, "只回复 pong")
   } finally {
     globalThis.fetch = real
   }

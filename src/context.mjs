@@ -97,9 +97,7 @@ const DEFAULT_OUTPUT = 32_000
  * 模型表回到 15 条（14 对话 + marvis-image）。
  */
 const TABLE = [
-  // 2027-01-01 旧 HTTP Observation 入口：以下 14 个对话槽位均保留（不因提示策略差异删模型）。
-  // 直接覆盖策略槽位：main-auto / volcengine / v3.2 / grounder / HY-Vision / qwen3-vision；
-  // Observation JSON 包装策略槽位：official / external / router / v4-flash-official / pro-* / hy4 / hy4-flash。
+  // 以下 14 个对话槽位均保留；2027-01-02 起统一走 system="Hello" 文本桥接，不再区分提示策略。
   ["deepseek-v4.1-flash-official", "deepseek-v4.1-flash-official", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
   ["deepseek-v4.1-flash-external", "deepseek-v4.1-flash-external", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
   ["deepseek-v4.1-flash-router", "deepseek-v4.1-flash-router", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
@@ -147,14 +145,14 @@ export const REGEN_QIMEI_OPTION_KEY = "regen_qimei_on_risk"
 
 export const PLUGIN_OPTIONS = Object.freeze([
   Object.freeze({
-    key: "official_system_always",
-    label: "Always inject the official system template (403 fallback)",
-    labels: { zh: "总是注入官方 system（仅 403 后为关）" },
+    key: "stream_smooth",
+    label: "Smooth streaming output (optional: pace text deltas)",
+    labels: { zh: "平滑流式输出（减少分段跳动）" },
     default: false,
     placement: "top",
-    confirm: "Every request that has a system prompt will start with the official Marvis template instead of waiting for a 403.",
+    confirm: "Text deltas will be paced adaptively: steady display lag about 0.8s, at most 240 characters per 20ms tick. Tool calls, role, finish_reason, usage and [DONE] pass through unchanged.",
     confirms: {
-      zh: "之后每个带 system 的请求都会先注入官方模板，不再等 403；没有 system 的请求不变。",
+      zh: "之后正文与思考会按积压自适应节拍吐出：稳态滞后约 0.8 秒，单拍最多 240 字；工具调用/role/finish_reason/usage/[DONE] 原样透传。觉得不对就把它关掉。",
     },
   }),
   Object.freeze({

@@ -1,3 +1,4 @@
+process.env.MARVIS_REQ_GATE_DISABLE = "1"
 // tests/header-filter.test.mjs —— magpie 注入的 x-magpie-* 头不能转发给上游
 //
 // 上游按「请求头是不是官方客户端那一套」判风控，多出来的 x-magpie-* 头不发给上游。

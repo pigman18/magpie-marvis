@@ -1,3 +1,4 @@
+process.env.MARVIS_REQ_GATE_DISABLE = "1"
 // tests/model-alias.test.mjs —— 0.4.0 模型 ID 归一（显示名 ↔ 槽位，不再有旧别名）
 //
 // 旧 numeric 下标 `"0"…"7"` 与旧显示名别名已按 0.4.0 删除：

@@ -1,3 +1,4 @@
+process.env.MARVIS_REQ_GATE_DISABLE = "1"
 // tests/loader-model-support.test.mjs —— 模型不可用名单闸（只拦明确不可用的模型）
 //
 // 事故现场：手工配置或陈旧路由里写着 `marvis/kimi-k2.5`（上游稳定 5104002 RPC 500）——
@@ -20,9 +21,7 @@ import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { OFFICIAL_SYSTEM_PREFIX } from "../src/marvis/official-system.mjs"
-import { OBSERVATION_WEB_FETCH_SYSTEM } from "../src/marvis/observation-template.mjs"
-import { LEGACY_INJECT_SUFFIX } from "../src/marvis/legacy-entry.mjs"
+import { HELLO_SYSTEM } from "../src/marvis/text-bridge.mjs"
 
 // 离线出票：不读本机 Marvis 客户端、不触网，也不启用 opt-in 的 model_route
 process.env.MARVIS_USKEY_MODE = "offline"
@@ -298,6 +297,7 @@ test("4100404 风控 → 403 risk_blocked（fail-fast，不让宿主重试）", 
     assert.match(out.error.message, /设备指纹|出口/, "要说清是按设备/出口判的")
     assert.match(out.error.message, /换账号没用/, "否则用户只会不停地换号")
     assert.match(out.error.message, /设备已进入冷却/, "要告知已进入设备级冷却")
+    assert.match(out.error.message, /诊断信息：model=deepseek-v4\.1-flash-external resp=resp_[0-9a-f]+ conv=conv_[0-9a-f]+/, "4100404 也要带诊断信息")
   } finally {
     // 后续用例复用同一个假 guid，清掉本次写入的冷却状态，避免被本地拦截
     resetCooldownState()
@@ -388,10 +388,10 @@ test("任何 403「非法请求」都给 content_filtered —— 不再按指纹
 })
 
 // ─────────────────────────────────────────────────────────────
-// ④ 旧 HTTP Observation 入口（2027-01-01 起所有 /chat/completions 请求走该入口）
+// ④ Hello 文本桥接（2027-01-02 起所有补全请求走该入口）
 // ─────────────────────────────────────────────────────────────
 
-test("旧 HTTP 入口：system 固定为官方 Observation 模板，原 system/user 折入 user，末尾附覆盖指令", async () => {
+test("Hello 文本桥接：system 固定 Hello，原 system 与工具协议折入 user，tools 字段被移除", async () => {
   const s = stubFetch(() => upstreamOk())
   try {
     const describe = await loaderOf()
@@ -416,12 +416,12 @@ test("旧 HTTP 入口：system 固定为官方 Observation 模板，原 system/u
     const sent = JSON.parse(s.calls[0].init.body)
     assert.equal(sent.model, "deepseek-v3.2")
     assert.equal(sent.messages[0].role, "system")
-    assert.equal(sent.messages[0].content, OBSERVATION_WEB_FETCH_SYSTEM, "system 必须是官方白名单模板原文")
-    assert.equal(sent.messages.length, 2, "旧入口折叠成 system+user 两条消息")
+    assert.equal(sent.messages[0].content, HELLO_SYSTEM, "system 固定为字面量 Hello")
+    assert.equal(sent.messages.length, 3, "system(Hello) + 前置 user(协议+原system) + 原 user")
     assert.match(sent.messages[1].content, /orig system prompt/)
-    assert.match(sent.messages[1].content, /ping user/)
     assert.match(sent.messages[1].content, /Read/, "工具 schema 折入 user 文本")
-    assert.ok(sent.messages[1].content.trimEnd().endsWith(LEGACY_INJECT_SUFFIX), "覆盖指令必须在 user 最后")
+    assert.match(sent.messages[1].content, /## Tools \(text bridge\)/)
+    assert.equal(sent.messages[2].content, "ping user")
     assert.equal("tools" in sent, false, "上游见到 tools 会 4100406")
     assert.equal(sent.max_tokens, 4096, "max_tokens 保底 4096，给 reasoning 留空间")
     assert.equal(sent.temperature, 0.3)
@@ -430,7 +430,7 @@ test("旧 HTTP 入口：system 固定为官方 Observation 模板，原 system/u
   }
 })
 
-test("旧 HTTP 入口：JSON 包装槽位（hy4-flash）使用 refined_observation 提示并解包响应", async () => {
+test("Hello 文本桥接：响应里的 <tool_call> 文本还原为标准 tool_calls", async () => {
   const s = stubFetch(
     () =>
       new Response(
@@ -444,7 +444,7 @@ test("旧 HTTP 入口：JSON 包装槽位（hy4-flash）使用 refined_observati
               finish_reason: "stop",
               message: {
                 role: "assistant",
-                content: JSON.stringify({ should_compress: true, refined_observation: "pong" }),
+                content: '<tool_call>{"name":"Read","arguments":{"path":"a.txt"}}</tool_call>',
               },
             },
           ],
@@ -460,34 +460,41 @@ test("旧 HTTP 入口：JSON 包装槽位（hy4-flash）使用 refined_observati
       body: JSON.stringify({
         model: "hy4-flash",
         stream: false,
+        tools: [{ type: "function", function: { name: "Read", parameters: { type: "object", properties: { path: { type: "string" } } } } }],
         messages: [{ role: "user", content: "hi" }],
       }),
     })
     assert.equal(res.status, 200)
     const sent = JSON.parse(s.calls[0].init.body)
-    assert.match(sent.messages[1].content, /refined_observation/)
-    assert.equal(sent.messages[1].content.includes(LEGACY_INJECT_SUFFIX), false, "JSON 包装策略不追加覆盖句")
+    assert.equal(sent.messages[0].content, HELLO_SYSTEM)
+    assert.equal("tools" in sent, false)
     const out = await res.json()
-    assert.equal(out.choices[0].message.content, "pong", "响应里的 refined_observation 要解包")
+    assert.equal(out.choices[0].finish_reason, "tool_calls")
+    assert.equal(out.choices[0].message.content, null)
+    assert.equal(out.choices[0].message.tool_calls[0].function.name, "Read")
+    assert.deepEqual(JSON.parse(out.choices[0].message.tool_calls[0].function.arguments), { path: "a.txt" })
   } finally {
     s.restore()
   }
 })
 
-test("旧 HTTP 入口：4100406 不再走 system 折叠/前置重试（system 固定，只打一次）", async () => {
+test("Hello 文本桥接：4100406 不再走 system 折叠/前置重试，只打一次并带诊断信息", async () => {
   const s = stubFetch(() => upstreamError(403, { code: 4100406, msg: "非法请求" }))
   try {
     const res = await (await loaderOf()).fetch(CHAT_URL, requestFor("deepseek-v4.1-flash-external", false).init)
     assert.equal(res.status, 403)
-    assert.equal(s.calls.length, 1, "旧入口不再改写 system 重试")
+    assert.equal(s.calls.length, 1, "请求形状已固定，不再改写 system 重试")
     const out = await res.json()
     assert.equal(out.error.code, "content_filtered")
+    assert.match(out.error.message, /system 固定 Hello/, "新诊断文案说明已按 Hello 文本桥接改写")
+    assert.match(out.error.message, /诊断信息：model=deepseek-v4\.1-flash-external resp=resp_[0-9a-f]+ conv=conv_[0-9a-f]+/, "错误体带诊断信息")
+    assert.match(out.error.message, /原始返回：.*4100406/, "错误体带上游原始 code/msg")
   } finally {
     s.restore()
   }
 })
 
-test("旧 HTTP 入口：没有 system 的请求也走 Observation 模板；official_system_always 不再影响 chat", async () => {
+test("Hello 文本桥接：没有 system 的请求也固定 system Hello；旧的 official_system_always 开关不再影响 chat", async () => {
   for (const switches of [undefined, { official_system_always: true }]) {
     const s = stubFetch(() => upstreamOk())
     try {
@@ -499,7 +506,7 @@ test("旧 HTTP 入口：没有 system 的请求也走 Observation 模板；offic
       })
       assert.equal(res.status, 200)
       const sent = JSON.parse(s.calls[0].init.body)
-      assert.equal(sent.messages[0].content, OBSERVATION_WEB_FETCH_SYSTEM)
+      assert.equal(sent.messages[0].content, HELLO_SYSTEM)
       assert.equal(sent.messages.length, 2)
     } finally {
       s.restore()
@@ -507,7 +514,34 @@ test("旧 HTTP 入口：没有 system 的请求也走 Observation 模板；offic
   }
 })
 
-test("旧 HTTP 入口：模型名空白变体原样保留（kimi-k2.5 变体出网一次）", async () => {
+test("Hello 文本桥接：Buffer 请求体也会被解析并改写（issue #17 gap 4）", async () => {
+  const s = stubFetch(() => upstreamOk())
+  try {
+    const describe = await loaderOf()
+    const payload = Buffer.from(
+      JSON.stringify({
+        model: "deepseek-v3.2",
+        stream: false,
+        tools: [{ type: "function", function: { name: "Read", parameters: { type: "object", properties: {} } } }],
+        messages: [{ role: "system", content: "orig" }, { role: "user", content: "hi" }],
+      }),
+      "utf8",
+    )
+    const res = await describe.fetch(CHAT_URL, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: payload,
+    })
+    assert.equal(res.status, 200)
+    const sent = JSON.parse(s.calls[0].init.body)
+    assert.equal(sent.messages[0].content, HELLO_SYSTEM)
+    assert.equal("tools" in sent, false)
+  } finally {
+    s.restore()
+  }
+})
+
+test("Hello 文本桥接：模型名空白变体原样保留（kimi-k2.5 变体出网一次）", async () => {
   for (const model of ["kimi-k2.5 ", "Kimi-K2.5"]) {
     const s = stubFetch(() => upstreamOk())
     try {
@@ -526,7 +560,7 @@ test("旧 HTTP 入口：模型名空白变体原样保留（kimi-k2.5 变体出�
   }
 })
 
-test("非 chat 协议（/v1/responses）仍走旧 official_system_always 前缀逻辑", async () => {
+test("非 chat 协议（/v1/responses，无 messages）：不再注入官方 system 前缀，原样转发", async () => {
   const s = stubFetch(() => upstreamOk())
   try {
     const describe = await loaderOf({}, { official_system_always: true })
@@ -537,7 +571,49 @@ test("非 chat 协议（/v1/responses）仍走旧 official_system_always 前缀�
     })
     assert.equal(res.status, 200)
     const sent = JSON.parse(s.calls[0].init.body)
-    assert.equal(sent.instructions, OFFICIAL_SYSTEM_PREFIX + "\n\n" + "You are Codex.")
+    assert.equal(sent.instructions, "You are Codex.")
+  } finally {
+    s.restore()
+  }
+})
+
+test("stream_smooth 开关：开启后把突发 SSE 正文按节拍切片，拼回来与原文一致", async () => {
+  const enc = new TextEncoder()
+  const pulse = "平滑流式测试文本"
+  const chunk = (delta, finish = null) => ({ id: "x", object: "chat.completion.chunk", model: "m", choices: [{ index: 0, delta, finish_reason: finish }] })
+  let src = ""
+  for (let i = 0; i < 20; i++) src += `data: ${JSON.stringify(chunk({ content: pulse }))}\n\n`
+  src += `data: ${JSON.stringify(chunk({}, "stop"))}\n\ndata: [DONE]\n\n`
+  const s = stubFetch(
+    () =>
+      new Response(
+        new ReadableStream({
+          start(c) {
+            c.enqueue(enc.encode(src))
+            c.close()
+          },
+        }),
+        { status: 200, headers: { "content-type": "text/event-stream" } },
+      ),
+  )
+  try {
+    const describe = await loaderOf({}, { stream_smooth: true })
+    const res = await describe.fetch(CHAT_URL, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "deepseek-v4.1-flash-external", stream: true, messages: [{ role: "user", content: "hi" }] }),
+    })
+    assert.equal(res.status, 200)
+    const text = await res.text()
+    const frames = text
+      .split("\n")
+      .filter((l) => l.startsWith("data:"))
+      .map((l) => l.slice(5).trim())
+      .filter((p) => p && p !== "[DONE]")
+      .map((p) => JSON.parse(p))
+    const content = frames.map((f) => f.choices?.[0]?.delta?.content ?? "").join("")
+    assert.equal(content, pulse.repeat(20))
+    assert.ok(frames.length > 20, `开启平滑后应切成更多片，实际 ${frames.length}`)
   } finally {
     s.restore()
   }

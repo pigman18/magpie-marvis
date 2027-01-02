@@ -1,3 +1,4 @@
+process.env.MARVIS_REQ_GATE_DISABLE = "1"
 // tests/image-generation.test.mjs —— 文生图（marvis-image / A2A vedas.image）回归锁
 //
 // 流程：/v1/images/generations → handleImageRequest → generateImages：

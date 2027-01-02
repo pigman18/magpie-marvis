@@ -1,3 +1,4 @@
+process.env.MARVIS_REQ_GATE_DISABLE = "1"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 // tests/model-route.test.mjs —— /v3/marvis_model_route 可选模块 + loader 集成离线锁
@@ -213,7 +214,7 @@ test("loader MARVIS_MODEL_ROUTE=1 + main-auto：先路由再聊天，level/exper
   assert.equal(calls[1].url, CHAT_URL)
   assert.equal(routeBody.model, "main-auto")
   assert.equal(routeBody.agent_tag, "main")
-  assert.equal(routeBody.messages.length, 2, "旧入口折叠后为 system(Observation)+user 两条消息")
+  assert.equal(routeBody.messages.length, 2, "文本桥接后为 system(Hello)+user 两条消息")
   const headers = calls[1].init.headers
   assert.equal(headers["Marvis-Model-Level"], "3")
   assert.equal(headers["Marvis-Experiment-Id"], "exp-loader")

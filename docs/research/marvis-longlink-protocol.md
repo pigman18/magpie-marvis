@@ -496,6 +496,27 @@
 
 **插件落地（0.5.13，`src/marvis/legacy-entry.mjs`）**：`/chat/completions` 请求统一把 system 换成官方 Observation `web_fetch` 模板（`src/marvis/observation-template.mjs`，2364 字），原 system/工具 schema/历史/工具结果折成 user 文本，工具要求模型输出 `<tool_call>{...}</tool_call>` 并在响应侧还原为 OpenAI `tool_calls`（流式/非流式，保留 reasoning 与 usage）；`deepseek-v4.1-flash-official`/`external`/`hy4` 走 JSON 包装提示并解包 `refined_observation`。保留全部 14 个对话槽位 + `marvis-image`：official/external/v4-flash-official/hy4/hy4-flash 用 JSON 包装并解包 `refined_observation`；router/pro-official/pro-external 无工具用覆盖句前缀、有工具用 JSON 包装；其余用直接覆盖后缀（见 README）。`max_tokens` 保底 4096；chat 不再走 4100406 的 system 折叠/模板前置重试。
 
+**2027-01-02 上游规则变化与 Hello 文本桥接切换（实测）**
+
+- 上游规则：`/v1/chat/completions` 拒绝任何非空 `tools` 字段（`403 4100406`），`system` 只放行字面量 `"Hello"` 或完整官方模板（zhuweiyou #42/#43/#22、PR #44 实测；本机直连复测 `system="Hello"` + `deepseek-v4.1-flash-official` 返回 `200`、响应 `model=deepseek-v4.1-flash-external`；`deepseek-v3.2` 在该形状下仍 `500 5104002`）。`/v1/messages` 确实存在且支持原生 `tools`/流式，但仅 `main-auto` / `observation-compress-model` / `qwen-memory-compression-int8` 等内部槽可 200，旧槽位（如 `deepseek-v4.1-flash-official`）返回 `500 5104002`；`/v1/message`（单数）返回 `404`。`main-auto` 在 `/v1/messages` 上按 prompt 路由，同义 prompt 可能 200/500 翻转。
+- 插件切换（2027-01-02，`src/marvis/text-bridge.mjs`，参考 zhuweiyou 0.21.5）：所有补全请求 `system="Hello"`、删除 `tools/tool_choice`、原 system/工具协议折入前置 user、历史 tool_calls/tool 结果文本化；响应侧还原 `<tool_call>`/DSML/属性式标签/无 name schema 推断/未闭合块/arguments 壳/引号字面量/残留闭合标签。删除旧 `legacy-entry` / Observation 模板 / system-prefix / official-system / tool-collapse 模块及 `official_system_always` 选项；`max_tokens` 显式过小时保底 4096。
+- 结合 pigman18 #16/#17：Observation 角色冲突（#16 的 `should_compress` 空 JSON）随模板移除；#17 的 wire identity 假设（agent_chat + v1 uskey 不匹配）在本机用当前 `llmHeaders` + 新 qimei 的 Hello 请求实测返回 200，说明 Hello 路径不依赖切换 v2 uskey/Observation headers；错误体/日志新增诊断信息（model / resp / conv / qimei 前 8 位 / 原始返回片段）；Buffer/Uint8Array 请求体也会被解析。
+- 真实上游复测（`scripts/verify-upstream.mjs`，走真实 loader，每次新 qimei36，`deepseek-v4.1-flash-official` 除注明外）：
+  - `zero_tool_nonstream`：200（1178ms），上游收到 `system="Hello"`、无 tools、3 条 messages，正文 `pong`；
+  - `tools_15_nonstream`：200（1443ms），15 tools 已折入文本、无 tools 字段，正文 `pong`；
+  - `tools_15_stream`：200（1526ms），SSE 15 个事件、正文 `pong`、finish=stop；
+  - `long_context_15_tools`：500 行合成上下文 + 15 tools，200（1850ms），正文 `pong`；
+  - `issue16_flash_long_tool_history`：`deepseek-v4-flash-official` + 300 行长工具日志 + 15 tools，200（2007ms），`finish=tool_calls`，还原出 `Bash,Grep`，响应不含 `should_compress`。
+- 未验证：issue #17 的 486k token 原规模（本次为 500 行合成上下文）；其它旧槽位（`deepseek-v3.2` 已实测 `500 5104002`，`hy4` 等未测）；流式正文为 text-bridge 的结束帧还原模式（不是逐 delta 增量转发）。
+
+**2027-01-02 工程差距补齐（实测）**
+
+- 移植 zhuweiyou 0.21.5 的 `request-gate.mjs`（同 guid 默认 2 并发 / 5 秒 2 发起点 / FIFO / 10 秒等待超时；环境变量可调，`MARVIS_REQ_GATE_DISABLE=1` 可关）并接入 loader：真实复测 5 个场景里第 3 个请求因 5 秒窗口排队，耗时 4156ms（其余 1.4–1.7s），全部 200；离线集成测试验证第 2 个并发请求超时返回 `429 request_busy`。
+- 移植 `tool-unpack-stream.mjs` + `stream_smooth` 插件选项（默认关，`MARVIS_STREAM_SMOOTH=1` 也认）：开启后按积压自适应节拍切分 content/reasoning，工具调用/role/finish_reason/usage/[DONE] 透传。真实复测 `tools_15_stream` 开启平滑：上游 15 个 SSE 事件被切成 127 帧输出，正文 `pong`、finish=stop、HTTP 200。
+- 更新 `tool-schema.mjs`：空/缺失 `parameters` 补成 `{type:"object",properties:{}}`，删除 `description:null`；`protocol.mjs` 增加 `Accept-Encoding`（按 Node zstd 能力），`fingerprint.mjs` 默认值对齐官方 agent_chat 抓包（`clientPlatformVersion=1.60.3800.108`、`osVersion=Windows-10-10.0.20348`）。
+- 新增 `.github/workflows/test.yml`（push main / PR 跑 `node --test` 与 `scripts/check.mjs`）；完整测试 349 项（344 通过 / 5 跳过 / 0 失败），check 42 通过。
+- 未验证：平滑流式在真实客户端长时间会话中的观感/延迟；请求闸门默认值对并发 Agent 场景是否过严；发布 workflow 仍保留现有 tag + NPM_TOKEN 流程，未切到 zhuweiyou 的 workflow_dispatch + OIDC 发布。
+
 ## 11. `run_model` 帧与 `stream.marvis.qq.com/v1/up_stream`（hijack7，2027-01-01 04:25~04:27 实测）
 
 ### 11.1 `run_model`：仅自定义模型模式下服务端下发“让客户端去跑模型”

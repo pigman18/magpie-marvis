@@ -36,6 +36,11 @@
   - `packages/workbuddy`（https://github.com/magpie-community/plugins/tree/main/packages/workbuddy）：
     refresh 单飞 / 短回放结构（`src/refresh-lock.mjs`）
 
+## zhuweiyou/magpie-marvis（text-bridge 方案）
+
+- 来源：https://github.com/zhuweiyou/magpie-marvis 0.21.5（2027-01-02）
+- 吸收内容：`system="Hello"` 文本桥接的请求/响应改写方案、`<tool_call>` / DSML / 属性式标签 / schema 推断等解析逻辑与测试用例，以及设备请求闸门 `request-gate.mjs`、平滑流式 `tool-unpack-stream.mjs`、`tool-schema.mjs` 边界处理（落于本项目对应文件与测试）。上游接口规则变化后的方案切换、qimei 缓存/重试/冷却与复测由本项目完成。
+
 ## MYCF711 自有 MIT 插件
 
 - `magpie-magicrew-auth` — https://github.com/MYCF711/magpie-magicrew-auth

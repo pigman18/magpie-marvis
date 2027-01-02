@@ -26,6 +26,7 @@
 // 把 UAL 签名头加到模型网关上是**错**的：会从 403 风控变成 401 登录态过期（历史实测）。
 
 import { createHash, randomUUID } from "node:crypto"
+import * as zlib from "node:zlib"
 import { ACCESS_KEY, BUSINESS_ID, CLIENT, BROWSER_UA, BASE, DEFAULT_MODEL } from "../context.mjs"
 import {
   getUskeyTicket,
@@ -42,6 +43,12 @@ const CHAT_LOGIN_TYPE = "6"
 const DEFAULT_REQ_SCENE = 0
 const DEFAULT_TASK_TYPE = "user"
 const DEFAULT_CLIENT_PLATFORM = "Windows"
+/**
+ * 运行时能不能解 zstd —— Node ≥22.15 的 zlib 有 zstdDecompressSync；Node 18 没有。
+ * 官方是 "gzip, deflate, br, zstd"：能解就照发；解不了就不发。
+ */
+const ZSTD_OK = typeof zlib.zstdDecompressSync === "function"
+export const ACCEPT_ENCODING = ZSTD_OK ? "gzip, deflate, br, zstd" : "gzip, deflate, br"
 
 function hex32() {
   return randomUUID().replace(/-/g, "")
@@ -199,6 +206,7 @@ export async function llmHeaders(acct, opts = {}) {
   const ext = await marvisExt(acct, identity)
   const headers = {
     Accept: "application/json",
+    "Accept-Encoding": ACCEPT_ENCODING,
     "Content-Type": "application/json",
     "User-Agent": CLIENT,
     "X-Stainless-Lang": "python",

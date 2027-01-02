@@ -64,3 +64,12 @@ test("normalizeTools：全部合规时返回原数组", () => {
   assert.equal(normalizeTools(tools), tools)
   assert.equal(normalizeTools(undefined), undefined)
 })
+
+test("normalizeTools：空 / 缺失 parameters 补成合法空 schema，description:null 删除", () => {
+  const empty = { type: "function", function: { name: "empty", description: null, parameters: {} } }
+  const missing = { type: "function", function: { name: "missing" } }
+  const out = normalizeTools([empty, missing])
+  assert.deepEqual(out[0].function.parameters, { type: "object", properties: {} })
+  assert.equal("description" in out[0].function, false)
+  assert.deepEqual(out[1].function.parameters, { type: "object", properties: {} })
+})

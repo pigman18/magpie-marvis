@@ -76,6 +76,7 @@ export function withObjectType(schema) {
 
 /**
  * 补齐 tools 数组里每个 function.parameters 的 type。
+ * 空 / 缺失的 parameters 补成合法的空对象 schema；`description: null` 去掉。
  * 没有改动时返回原数组，方便调用方判断要不要重写 body。
  *
  * @param {any} tools
@@ -87,11 +88,25 @@ export function normalizeTools(tools) {
   const out = tools.map((tool) => {
     if (!tool || typeof tool !== "object") return tool
     const fn = tool.function
-    if (!fn || typeof fn !== "object" || !fn.parameters) return tool
-    const params = withObjectType(fn.parameters)
-    if (params === fn.parameters) return tool
+    if (!fn || typeof fn !== "object") return tool
+    let nextFn = fn
+    const params = fn.parameters
+    let normalized = params
+    if (!params || (typeof params === "object" && !Array.isArray(params) && Object.keys(params).length === 0)) {
+      // 上游会拒掉空 parameters 的工具（403 非法请求）
+      normalized = { type: "object", properties: {} }
+    } else if (params && typeof params === "object" && !Array.isArray(params)) {
+      normalized = withObjectType(params)
+      if (!normalized.type) normalized = { ...normalized, type: "object" }
+    }
+    if (normalized !== params) nextFn = { ...nextFn, parameters: normalized }
+    if (nextFn.description === null) {
+      nextFn = { ...nextFn }
+      delete nextFn.description
+    }
+    if (nextFn === fn) return tool
     changed = true
-    return { ...tool, function: { ...fn, parameters: params } }
+    return { ...tool, function: nextFn }
   })
   return changed ? out : tools
 }

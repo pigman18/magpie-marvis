@@ -1,3 +1,4 @@
+process.env.MARVIS_REQ_GATE_DISABLE = "1"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 // issue #8 回归锁：main-auto 能力声明 + 三种图片输入归一。

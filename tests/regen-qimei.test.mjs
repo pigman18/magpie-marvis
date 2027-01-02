@@ -1,3 +1,4 @@
+process.env.MARVIS_REQ_GATE_DISABLE = "1"
 // tests/regen-qimei.test.mjs —— 4100404 自动申请新机器凭证 + 重试 + 次数限制/真正冷却（全离线）
 //
 // 全部 mock fetch，不发真实网络请求；状态文件用 mkdtemp 独立临时路径。

@@ -1,0 +1,35 @@
+name: Test
+
+# 只跑测试与合规检查，不发版、不改文件、不推分支：
+# - push 到 main 时
+# - 指向 main 的 PR 有新提交 / 被打开时
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Tests
+        run: node --test
+
+      - name: Compliance check
+        run: node scripts/check.mjs

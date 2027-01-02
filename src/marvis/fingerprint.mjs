@@ -7,7 +7,7 @@
 //
 // 版本默认值对齐 Marvis 1.60.3800.x 客户端：
 //   · clientVersion（Agent）：1.60.3800.870 —— MARVIS_CLIENT_VERSION → MarvisAgent\<版本> 目录 → 默认
-//   · clientPlatformVersion（应用）：1.60.3800.92 —— MARVIS_PLATFORM_VERSION → 安装目录 → 默认
+//   · clientPlatformVersion（应用）：1.60.3800.108 —— MARVIS_PLATFORM_VERSION → 安装目录 → 默认
 //   · osVersion：Windows-10-<当前系统 release> —— MARVIS_OS_VERSION → 系统 release → 默认
 
 import { createHash, randomBytes } from "node:crypto"
@@ -32,8 +32,8 @@ export const USKEY_BYTES = 376
 
 /** 0.4.0 默认版本（本机客户端 1.60.3800.x 实测来源） */
 export const DEFAULT_AGENT_VERSION = "1.60.3800.870"
-export const DEFAULT_PLATFORM_VERSION = "1.60.3800.92"
-export const DEFAULT_OS_VERSION = "Windows-10-10.0.19045"
+export const DEFAULT_PLATFORM_VERSION = "1.60.3800.108"
+export const DEFAULT_OS_VERSION = "Windows-10-10.0.20348"
 
 const CLIENT_ROOTS = [
   "D:\\Code\\Editer\\Marvis",
@@ -464,17 +464,10 @@ export function clientPlatformVersion() {
   return platformVersionFromInstall() || DEFAULT_PLATFORM_VERSION
 }
 
-/** 系统版本（写进 MarvisExt.osVersion）。Windows 使用当前系统 release，避免默认值过期。 */
+/** 系统版本（写进 MarvisExt.osVersion）。默认对齐官方 agent_chat 抓包，可用 MARVIS_OS_VERSION 覆盖。 */
 export function osVersion() {
   const env = String(process.env.MARVIS_OS_VERSION || "").trim()
   if (env) return env
-  if (process.platform === "win32") {
-    const rel = String(osRelease() || "").trim()
-    if (/^\d+\.\d+\.\d+/.test(rel)) {
-      const build = Number(rel.split(".")[2] || 0)
-      return `${build >= 22000 ? "Windows-11" : "Windows-10"}-${rel}`
-    }
-  }
   return DEFAULT_OS_VERSION
 }
 
