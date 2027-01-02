@@ -97,7 +97,7 @@ const DEFAULT_OUTPUT = 32_000
  * 模型表回到 15 条（14 对话 + marvis-image）。
  */
 const TABLE = [
-  // 以下 14 个对话槽位均保留；2027-01-02 起统一走 system="Hello" 文本桥接，不再区分提示策略。
+  // 以下 14 个对话槽位均保留；2027-01-02 起统一走官方 Observation(read_file) 模板文本桥接，不再区分提示策略。
   ["deepseek-v4.1-flash-official", "deepseek-v4.1-flash-official", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
   ["deepseek-v4.1-flash-external", "deepseek-v4.1-flash-external", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
   ["deepseek-v4.1-flash-router", "deepseek-v4.1-flash-router", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
