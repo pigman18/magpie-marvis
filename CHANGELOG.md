@@ -5,10 +5,11 @@
 
 ## 0.6.4 — 2027-01-02
 
-**自动发布**
+**修复截断工具调用带闭合标签时正文泄漏**
 
-- fix(text-bridge): parse truncated tool_call JSON before closing tag
-- docs(changelog): write formal 0.6.3 release notes
+- **截断 JSON + 闭合标签**：模型输出 `<tool_call>{"name":...` 缺少外层 `}` 但带 `</tool_call>` 时，解析器不再把闭合标签送入 JSON 修复；修复后正确还原 `tool_calls`，并保留闭合标签后的正文。
+- **回归覆盖**：新增截断 JSON 带 `</tool_call>` 及后接正文的测试，覆盖 `@inhuman.tools/tool-call-normalize` 与本地 fallback 两条路径。
+- **验证**：`node --test` 392 项（387 通过 / 5 跳过 / 0 失败），`scripts/check.mjs` 44 项通过；用会话 `01975b1b` 的实拍文本补上 `</tool_call>` 验证可还原为 Bash 调用。
 
 ## 0.6.3 — 2027-01-02
 
