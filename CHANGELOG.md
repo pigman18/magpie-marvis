@@ -5,12 +5,13 @@
 
 ## 0.6.2 — 2027-01-02
 
-**自动发布**
+**新增 NAS 扫码登录（QQ / 微信，loginType=6，免 qimei/uskey）与自动发布流程**
 
-- feat(auth): auto-capture NAS callback in isolated browser
-- docs: record real NAS login verification
-- feat(auth): add NAS QR login (loginType=6, no qimei/uskey)
-- ci(release): switch to manual workflow_dispatch release with github-actions bot
+- **NAS 扫码登录**：新增「QQ / 微信 扫码登录（NAS 方式）」入口，登录态 `loginType=6`；请求头走 `Marvis-Auth-Type: nas` + `Marvis-Nas-Timestamp/Nonce/Signature`，`Ual-Access-MarvisExt` 为极简 5 字段，**不再申请 qimei36 / uskey**，造头耗时约 0.7–1.7ms。
+- **浏览器自动抓取回调**：打开隔离 Chromium 显示授权二维码，CDP 在 Request 阶段拦下 `oauth.html?nas_token=…` 回调并自动 `claimNasLogin`；无浏览器 / 无头环境保留「粘贴回调地址」兜底入口。
+- **NAS 续期与业务接口**：NAS 账号通过 `/v3/marvis_refresh_token`（带 `Marvis-Auth-Type: nas`）自动续期；`/v3/marvis_get_wallet`、文生图等业务请求同步带 NAS 头；旧 OAuth 账号与旧 `loginType=6` 导入账号仍走原 OAuth/uskey 路径（`metadata.nas` 区分）。
+- **真实验证**：QQ、微信 NAS 账号本地登录后真实模型请求均 HTTP 200（约 1.3s，正文 `pong`），钱包接口正常；浏览器自动抓取在真实 Chrome 上验证 `intercepted=true`；`node --test` 359 项（354 通过 / 5 跳过 / 0 失败），`scripts/check.mjs` 44 项通过。
+- **发布流程**：GitHub Actions 改为 `workflow_dispatch` 手动选择 `patch / minor / major`，由 `github-actions[bot]` 更新版本与 CHANGELOG、推回 `main`、打 tag、创建 GitHub Release，并以 `npm publish --provenance` 发布 npm；`scripts/check.mjs` 同步改为校验新的发布契约。
 
 ## 0.6.1 — 2027-01-02
 
