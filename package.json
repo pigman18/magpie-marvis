@@ -12,7 +12,6 @@
     "CHANGELOG.md",
     "NOTICE.md",
     "docs",
-    "LICENSE",
     "extract-contract.py",
     "registry-entry.json",
     "tests",
@@ -32,7 +31,6 @@
     "tencent",
     "deepseek"
   ],
-  "license": "MIT",
   "engines": {
     "node": "^22.19.0 || >=24.0.0"
   },

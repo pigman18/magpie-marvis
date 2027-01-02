@@ -74,14 +74,17 @@
 - `magpie-loomy-auth` — https://github.com/MYCF711/magpie-loomy-auth
   - `tests/mount.test.mjs`：入口唯一函数导出 / 九钩子 / config / loader / usage 的挂载测试结构（`tests/mount.test.mjs`）
 
-以上项目的版权归各自作者所有，按 MIT 许可使用。本项目自身同样以 MIT 许可发布，完整许可正文见 `LICENSE`。
+以上项目的版权归各自作者所有，按各自许可使用。
 
 ---
 
 ## 第三方许可正文
 
-This project is released under the MIT License (see `LICENSE`). The following
-third-party work is included or adapted in this repository.
+The following third-party work is included or adapted in this repository.
+
+原 LICENSE 头部保留的来源归属说明：Based on MYCF711/magpie-marvis (upstream, unmaintained).
+4100404 fix based on zuanyhuan-sudo/magpie-marvis-fix (0.2.58).
+Single-account request identity / fingerprint logic ported from pigman18/magpie-marvis-single.
 
 ## MiraiHub — local uskey signing algorithm
 

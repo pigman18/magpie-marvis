@@ -228,9 +228,6 @@ if (pkg) {
   ok(kw.some((k) => k === "magpie" || k === "magpie-plugin"),
      "keywords 含 magpie", "社区按这个收")
 
-  // ── ④ 许可 ────────────────────────────────────────────────────────
-  ok(pkg.license === "MIT", "license 是 MIT", "社区默认许可", `现在是 ${pkg.license}`)
-
   // ── ⑤ 图标：两个位置各管一块，最常漏的一条 ────────────────────────
   const icon = pkg.magpie?.icon
   if (icon) {
@@ -259,20 +256,6 @@ if (pkg) {
        "没有已作废的 magpie.carries",
        "徽章由注册的 provider 名派生（magpie ≥ 0.1.1744），这个字段宿主不读",
        "删掉 magpie.carries；想让徽章读起来清楚，改的是供应商 name")
-}
-
-// ── ⑥ LICENSE 逐字 MIT ────────────────────────────────────────────────
-
-const licPath = join(ROOT, "LICENSE")
-if (ok(existsSync(licPath), "LICENSE 文件存在", "GitHub 靠它认许可，卡片才有许可那一格")) {
-  const lic = readFileSync(licPath, "utf8")
-  ok(/Permission is hereby granted,\s*free of charge/i.test(lic),
-     "LICENSE 是 MIT 正文",
-     "归属说明别插进正文，否则 GitHub 返回 NOASSERTION")
-  warn(!/^Portions of this/im.test(lic),
-       "归属说明没有夹在 LICENSE 里",
-       "夹了的话 GitHub 认不出 MIT",
-       "挪到 NOTICE.md")
 }
 
 // ── ⑦ 入口加载 + 导出形状 ────────────────────────────────────────────
