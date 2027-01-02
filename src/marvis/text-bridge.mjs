@@ -1,12 +1,13 @@
 // Text bridge for Marvis (2027-01-02).
 //
-// Upstream rejects any non-empty `tools` field (4100406) and only allows the
-// system prompt to be the literal "Hello" (or the complete official template).
-// Requests therefore go out as plain text:
+// Upstream rejects any non-empty `tools` field (4100406) and since 2027-01-02
+// evening also rejects system="Hello" on several models. The only official
+// Observation template still returning 200 is read_file.md, so:
 //   - tools / tool_choice are removed
-//   - tool catalog + tool-call protocol and the caller's original system prompt
-//     are folded into a leading user message
-//   - system is always exactly "Hello"
+//   - the caller's original system prompt is folded into a leading user message
+//   - system is always exactly the official Observation(read_file) template
+//   - tool catalog + tool-call protocol + downstream-agent continuation prompt
+//     are appended as text to the last user message
 //   - assistant tool_calls and tool results in the history become plain text
 // Responses are parsed by the generic text-call parser (text-call-parser.mjs),
 // which follows agent-tool-parser / yetone/magpie rather than a single vendor
@@ -22,7 +23,6 @@ import {
 } from "./text-call-parser.mjs"
 import { OBSERVATION_READ_FILE_SYSTEM } from "./observation-template.mjs"
 
-export const HELLO_SYSTEM = "Hello"
 export const OBSERVATION_SYSTEM = OBSERVATION_READ_FILE_SYSTEM
 
 // Built by concatenation so no tool-call tag appears literally in this source file.

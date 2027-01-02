@@ -9,6 +9,7 @@
 // ⚠ 实测：把 UAL 签名头（md5 body+ts+accessKey+nonce）加到模型网关上是**错的** ——
 //   会从 403 风控变成 401 登录态过期。那套只用于 /v3/*。
 
+import { readFileSync } from "node:fs"
 import { BASE_V1, DEFAULT_MODEL, DISPLAY_BY_SLOT, IMAGE_SLOT, PROVIDER, canonicalModelId, isUnavailableModel, REGEN_QIMEI_OPTION_KEY } from "../context.mjs"
 import { llmHeaders, newConversationId, newResponseId } from "../marvis/protocol.mjs"
 import { parseServedMeta, hasServedMeta, formatServedMeta } from "../marvis/served.mjs"
@@ -37,6 +38,19 @@ const MODEL_ISSUE =
 
 /** 风控（设备/出口/账号累计判定）—— **fail-fast，绝不重试** */
 const RISK_BLOCK = /4100404|风控拦截/
+
+/**
+ * 插件版本号（来自 package.json，写进 403/4100404 等诊断信息，方便用户反馈时直接确认版本）。
+ * 读不到不影响主流程，退回 "unknown"。
+ */
+const PLUGIN_VERSION = (() => {
+  try {
+    const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"))
+    return typeof pkg.version === "string" && pkg.version.trim() !== "" ? pkg.version.trim() : "unknown"
+  } catch {
+    return "unknown"
+  }
+})()
 
 /** 登录态过期 */
 const AUTH_EXPIRED = /4100403|登录态过期|未登录/
@@ -200,7 +214,7 @@ export function loaderHook(input, options = {}, deps = {}) {
             /* 读不到 qimei 不影响诊断 */
           }
           return (
-            `诊断信息：model=${lastIdentity.model || "-"} resp=${lastIdentity.responseId || "-"} ` +
+            `诊断信息：plugin=${PLUGIN_VERSION} model=${lastIdentity.model || "-"} resp=${lastIdentity.responseId || "-"} ` +
             `conv=${lastIdentity.conversationId || "-"} qimei=${qimeiPrefix || "-"}`
           )
         }
@@ -855,10 +869,11 @@ export function loaderHook(input, options = {}, deps = {}) {
                 throw err
               }
 
-              // 2027-01-02 上游：/v1/chat/completions 拒绝任何非空 tools 字段，system 只放行
-              // 字面量 "Hello"（或完整官方模板）。走文本桥接：system 固定 Hello，原 system +
-              // 工具协议折进前置 user 消息，历史 tool_calls / tool 结果摊平成文本；
-              // 响应侧在 finalizeResponse 里把 <tool_call> 文本还原成标准 tool_calls。
+              // 2027-01-02 晚上游：/v1/chat/completions 拒绝任何非空 tools 字段；system="Hello"
+              // 对多个模型返回 403 4100406，当前仅官方 Observation(read_file) 模板实测可用。
+              // 走文本桥接：system 固定 read_file 模板，原 system + 工具协议折进 user 消息，
+              // 历史 tool_calls / tool 结果摊平成文本；响应侧在 finalizeResponse 里把
+              // <tool_call> 文本还原成标准 tool_calls。
               const bridged = prepareTextBridgeRequest(json)
               if (bridged !== json) {
                 // tool_choice:none（含 Anthropic 的 {type:"none"}）：协议没注入，响应也不还原 calls，
@@ -918,8 +933,9 @@ export function loaderHook(input, options = {}, deps = {}) {
           // 模型级错误 → 404，只搁置这个模型，不打死账号（AGENTS 坑 6）
           return errorResponse(404, "model_unavailable", `该模型在当前账号不可用：${text.slice(0, 300)}`)
         }
-        // ⚠ 403 +「非法请求」一律按内容过滤处理：请求体已按当前规则改写（system=Hello、
-        //   tools 折成文本、请求体不带 tools），仍 403 时带上诊断信息方便上报。
+        // ⚠ 403 +「非法请求」一律按内容过滤处理：请求体已按当前规则改写（system=官方
+        //   Observation(read_file) 模板、tools 折成文本、请求体不带 tools），仍 403 时带上
+        //   含插件版本的诊断信息方便上报。
         if (response.status === 403 && /非法请求|permission_error/i.test(text)) {
           logUpstreamFailure(/4100406/.test(text) ? "4100406" : "403", response.status, text)
           return errorResponse(

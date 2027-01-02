@@ -297,7 +297,7 @@ test("4100404 风控 → 403 risk_blocked（fail-fast，不让宿主重试）", 
     assert.match(out.error.message, /设备指纹|出口/, "要说清是按设备/出口判的")
     assert.match(out.error.message, /换账号没用/, "否则用户只会不停地换号")
     assert.match(out.error.message, /设备已进入冷却/, "要告知已进入设备级冷却")
-    assert.match(out.error.message, /诊断信息：model=deepseek-v4\.1-flash-external resp=resp_[0-9a-f]+ conv=conv_[0-9a-f]+/, "4100404 也要带诊断信息")
+    assert.match(out.error.message, /诊断信息：plugin=\d+\.\d+\.\d+ model=deepseek-v4\.1-flash-external resp=resp_[0-9a-f]+ conv=conv_[0-9a-f]+/, "4100404 也要带诊断信息（含插件版本号）")
   } finally {
     // 后续用例复用同一个假 guid，清掉本次写入的冷却状态，避免被本地拦截
     resetCooldownState()
@@ -488,7 +488,7 @@ test("Observation 文本桥接：4100406 不再走 system 折叠/前置重试，
     const out = await res.json()
     assert.equal(out.error.code, "content_filtered")
     assert.match(out.error.message, /Observation\(read_file\)/, "新诊断文案说明已按 read_file 模板改写")
-    assert.match(out.error.message, /诊断信息：model=deepseek-v4\.1-flash-external resp=resp_[0-9a-f]+ conv=conv_[0-9a-f]+/, "错误体带诊断信息")
+    assert.match(out.error.message, /诊断信息：plugin=\d+\.\d+\.\d+ model=deepseek-v4\.1-flash-external resp=resp_[0-9a-f]+ conv=conv_[0-9a-f]+/, "错误体带诊断信息（含插件版本号）")
     assert.match(out.error.message, /原始返回：.*4100406/, "错误体带上游原始 code/msg")
   } finally {
     s.restore()

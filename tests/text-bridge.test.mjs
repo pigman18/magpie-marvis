@@ -7,7 +7,6 @@ import { join } from "node:path"
 
 import { loaderHook } from "../src/hooks/loader.mjs"
 import {
-  HELLO_SYSTEM,
   OBSERVATION_SYSTEM,
   OBSERVATION_ROLE_PROMPT,
   prepareTextBridgeRequest,
