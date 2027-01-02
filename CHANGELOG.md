@@ -3,6 +3,13 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 每个版本一节，一条一行。
 
+## 0.6.6 — 2027-01-02
+
+**自动发布**
+
+- fix(text-bridge): place tool protocol at end of last user message
+- docs(changelog): write formal 0.6.5 release notes
+
 ## 0.6.5 — 2027-01-02
 
 **修复引用文本中的工具调用示例被误执行，并防止 Magpie 网关二次解析**

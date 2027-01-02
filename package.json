@@ -1,6 +1,6 @@
 {
   "name": "@pigman18/magpie-marvis",
-  "version": "0.6.5",
+  "version": "0.6.6",
   "description": "Magpie / OpenCode provider plugin for Tencent Marvis (unofficial): sign in with QQ or WeChat, no API key or local Marvis client required. 14 chat model slots covering DeepSeek (V3.2 / V4 Flash / V4.1 Flash / V4 Pro), Hunyuan (HY4 / HY4 Flash / HY-Vision 2.0), Qwen3 Vision and Grounder model families, plus marvis-image text-to-image. Routes chat through the system=\"Hello\" text bridge with prompt-based tool calls. Each account gets 10M metered tokens per day (cache reads free, input/output billed at 50%; roughly 20M-50M+ actual tokens/day). Built-in pure-JS 524 uskey, automatic qimei36 generation and 4100404 re-apply, 24h old-credential pool reuse and automatic cooldown.",
   "type": "module",
   "main": "./index.mjs",
