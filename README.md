@@ -190,7 +190,8 @@ node src/marvis/qimei-fullfake.mjs --list-presets  # 查看 32 个机器凭证�
 ## 开发文档
 
 模型指纹检测方法见 [docs/research/modelprint-fingerprint-method.md](./docs/research/modelprint-fingerprint-method.md)；
-全部 31 个对话槽位的指纹采集与「已启用」对照见 [docs/research/marvis-slot-fingerprints.md](./docs/research/marvis-slot-fingerprints.md)。
+全部 31 个对话槽位的指纹采集与「已启用」对照见 [docs/research/marvis-slot-fingerprints.md](./docs/research/marvis-slot-fingerprints.md)；
+chat / 文本 → OpenAI 协议 开源项目调研见 [docs/research/chat-to-openai-tool-call-gateway-survey.md](./docs/research/chat-to-openai-tool-call-gateway-survey.md)。
 
 ## 参考源
 
