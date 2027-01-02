@@ -3,6 +3,13 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 每个版本一节，一条一行。
 
+## 0.6.3 — 2027-01-02
+
+**自动发布**
+
+- feat(text-bridge): use jsonrepair and tool-call-normalize for text tool calls
+- docs(changelog): write formal 0.6.2 release notes
+
 ## 0.6.2 — 2027-01-02
 
 **新增 NAS 扫码登录（QQ / 微信，loginType=6，免 qimei/uskey）与自动发布流程**
