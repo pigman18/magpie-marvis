@@ -5,10 +5,11 @@
 
 ## 0.7.1 — 2027-01-02
 
-**自动发布**
+**修复混合格式工具调用漏入正文**
 
-- fix(text-call): parse hybrid attr-name arguments child tags
-- docs(changelog): write formal 0.7.0 release notes
+- **问题**：模型在一条回复中混用 Hermes 外壳与 XML 属性式子标签，输出 `<tool_call name="Write"><arguments>{...}</arguments></tool_call>`，旧解析器未识别该混合形态，把它原样留在助手正文中（会话 `775968f2-8bfb-4fb1-8fd5-157f67ba38d3` 复现）。
+- **修复**：解析器支持 `<tool_call name="X">` 下 `<arguments>` / `<parameters>` / `<params>` / `<input>` 子标签包裹 JSON 的混合写法，并兼容子标签内为完整调用对象的情况；批量与流式解析同步支持，解析后不残留标签正文。
+- **验证**：用会话原始上游正文回放解析出 4 个调用（Bash、WebFetch、Bash、Write），残留正文为空；新增回归测试；`node --test` 419 项（414 通过 / 5 跳过 / 0 失败），`node scripts/check.mjs` 44 项通过。
 
 ## 0.7.0 — 2027-01-02
 
